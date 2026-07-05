@@ -1,0 +1,40 @@
+# Few-shot examples: the personalization layer AND the regression test set.
+#
+# Every entry is fed to the LLM as an example to imitate, and
+# tests/test_brain.py replays each input and checks the model's answer.
+# When the assistant misparses something, add the corrected pair here.
+#
+# Placeholders (resolved at runtime, so examples never go stale):
+#   <TODAY>     today's date, e.g. 2026-07-04
+#   <TOMORROW>  tomorrow's date
+#   <TZ>        current UTC offset of your timezone, e.g. +02:00
+
+- input: "I have to request new certificates today"
+  output: {intent: create_task, title: "Request new certificates", due_at: "<TODAY>T18:00:00<TZ>", confidence: high}
+
+- input: "remind me to call Alex at 2"
+  output: {intent: create_reminder, title: "Call Alex", due_at: "<TODAY>T14:00:00<TZ>", confidence: high}
+
+- input: "what's on my plate today"
+  output: {intent: query_tasks, filter: today, confidence: high}
+
+- input: "I finished the certificates thing"
+  output: {intent: complete_task, task_reference: "certificates", confidence: medium}
+
+- input: "add a task to clean the garage"
+  output: {intent: create_task, title: "Clean the garage", due_at: null, confidence: high}
+
+- input: "remind me tomorrow morning to water the plants"
+  output: {intent: create_reminder, title: "Water the plants", due_at: "<TOMORROW>T09:00:00<TZ>", confidence: high}
+
+- input: "push the certificates task to tomorrow morning"
+  output: {intent: snooze_task, task_reference: "certificates", due_at: "<TOMORROW>T09:00:00<TZ>", confidence: high}
+
+- input: "what's overdue"
+  output: {intent: query_tasks, filter: overdue, confidence: high}
+
+- input: "I have to apply for at least 5 jobs by the end of today"
+  output: {intent: create_task, title: "Apply for at least 5 jobs", due_at: "<TODAY>T18:00:00<TZ>", confidence: high}
+
+- input: "purple monkey dishwasher seven"
+  output: {intent: unknown, question: "Sorry, I didn't understand that — could you rephrase?", confidence: low}

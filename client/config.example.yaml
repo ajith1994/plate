@@ -1,0 +1,18 @@
+# CLIENT configuration.
+# Copy this file to config.yaml (same folder) and edit it.
+# config.yaml is gitignored so your token never lands in the repository.
+
+# Where the server runs. Same machine: http://localhost:8765
+# Another machine over Tailscale: http://100.x.y.z:8765 (the server's
+# Tailscale IP, shown in the Tailscale app).
+server_url: "http://localhost:8765"
+
+# Your personal API token. On the SERVER machine run:
+#     python create_user.py YourName
+# and paste the printed token here. Treat it like a password.
+token: "PASTE_YOUR_TOKEN_HERE"
+
+hotkeys:
+  text_popup: "ctrl+shift+space"    # opens the typed-input popup
+
+poll_seconds: 15                    # how often to ask the server for reminders

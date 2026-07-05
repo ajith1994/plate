@@ -1,0 +1,13 @@
+# Server dependencies (the machine with Ollama + PostgreSQL).
+# pip install -r requirements-server.txt
+
+fastapi>=0.110               # the HTTP API framework
+uvicorn>=0.29                # the web server that runs FastAPI
+psycopg[binary]>=3.1         # PostgreSQL database driver
+ollama>=0.4                  # client for the local Ollama LLM server
+PyYAML>=6.0                  # reads config.yaml and examples.yaml
+APScheduler>=3.10            # background jobs (auto-confirm, reminders later)
+pytest>=8.0                  # test runner
+
+# --- Phase 2+ (voice; transcription runs server-side on the GPU) ---
+# faster-whisper>=1.0        # local speech-to-text

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plate</title>
+<style>
+  :root {
+    --bg: #1e1e2e; --panel: #27273a; --field: #313244; --fg: #cdd6f4;
+    --dim: #9399b2; --accent: #89b4fa; --ok: #a6e3a1; --err: #f38ba8;
+    --warn: #f9e2af;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 8px 0 16px; }
+  h1 small { color: var(--dim); font-weight: normal; font-size: 13px; }
+  input, button, select {
+    font: inherit; color: var(--fg); background: var(--field);
+    border: 1px solid #45475a; border-radius: 8px; padding: 8px 12px;
+  }
+  input:focus, select:focus { outline: 1px solid var(--accent); }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #11111b; font-weight: 600; }
+  button.small { padding: 3px 10px; font-size: 13px; border-radius: 6px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tabs button { background: transparent; border: none; color: var(--dim);
+                 padding: 8px 4px; border-bottom: 2px solid transparent; border-radius: 0; }
+  .tabs button.active { color: var(--fg); border-bottom-color: var(--accent); }
+  .card { background: var(--panel); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 160px; }
+  .dim { color: var(--dim); font-size: 13px; }
+  .err { color: var(--err); }
+  .ok { color: var(--ok); }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px;
+           background: var(--field); color: var(--dim); }
+  .badge.corrected { color: var(--warn); }
+  .badge.rejected { color: var(--err); }
+  .badge.snoozed { color: var(--accent); }
+  pre { background: var(--field); border-radius: 8px; padding: 10px;
+        overflow-x: auto; font-size: 12.5px; margin: 8px 0 0; white-space: pre-wrap; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+           background: var(--field); border: 1px solid var(--accent);
+           padding: 10px 18px; border-radius: 10px; display: none; max-width: 90%; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Plate <small id="who"></small></h1>
+
+  <!-- ============ LOGIN ============ -->
+  <div id="login" class="card hidden">
+    <p>Paste your API token (from <code>create_user.py</code> or an admin):</p>
+    <div class="row">
+      <input id="tokenInput" class="grow" type="password" placeholder="token">
+      <button class="primary" onclick="doLogin()">Sign in</button>
+    </div>
+    <p id="loginMsg" class="err"></p>
+  </div>
+
+  <!-- ============ APP ============ -->
+  <div id="appView" class="hidden">
+    <div class="tabs">
+      <button id="tab-tasks" class="active" onclick="showTab('tasks')">Tasks</button>
+      <button id="tab-review" onclick="showTab('review')">Training review</button>
+      <button id="tab-admin" class="hidden" onclick="showTab('admin')">Users</button>
+      <span class="grow"></span>
+      <button class="small" onclick="logout()">Sign out</button>
+    </div>
+
+    <!-- Tasks -->
+    <div id="view-tasks">
+      <div class="card">
+        <div class="row">
+          <input id="reqInput" class="grow" placeholder='e.g. "remind me to call Alex at 2"'
+                 onkeydown="if(event.key==='Enter')sendRequest()">
+          <button class="primary" onclick="sendRequest()">Send</button>
+        </div>
+        <div id="pendingBox" class="hidden">
+          <p id="pendingPreview" style="color:var(--accent);margin:10px 0 6px"></p>
+          <div class="row">
+            <input id="editLine" class="grow">
+            <button class="primary" onclick="confirmPending()">Confirm</button>
+            <button onclick="cancelPending()">Cancel</button>
+          </div>
+          <p class="dim">Edit the line to refine (format: <code>Title @ 2026-07-04 15:00</code>), then Confirm.</p>
+          <p id="pendingErr" class="err"></p>
+        </div>
+        <p id="reqMsg" class="dim"></p>
+      </div>
+
+      <div class="row" style="margin: 4px 0 10px">
+        <select id="filterSel" onchange="loadTasks()">
+          <option value="today">Today</option>
+          <option value="all">All open</option>
+          <option value="overdue">Overdue</option>
+        </select>
+        <button class="small" onclick="loadTasks()">Refresh</button>
+      </div>
+      <div id="taskList"></div>
+    </div>
+
+    <!-- Review -->
+    <div id="view-review" class="hidden">
+      <p class="dim">Your cancelled (<span class="badge rejected">rejected</span>) and edited
+      (<span class="badge corrected">corrected</span>) requests. Copy the suggested YAML into
+      <code>server/examples.yaml</code> to teach the assistant — every entry makes it smarter.</p>
+      <div id="reviewList"></div>
+    </div>
+
+    <!-- Admin -->
+    <div id="view-admin" class="hidden">
+      <div class="card">
+        <div class="row">
+          <input id="newUserName" class="grow" placeholder="New user's name">
+          <button class="primary" onclick="createUser()">Create user</button>
+        </div>
+        <div id="newTokenBox" class="hidden">
+          <p class="ok">User created. Their token — shown only once, send it to them safely:</p>
+          <pre id="newTokenPre"></pre>
+          <button class="small" onclick="copyText(document.getElementById('newTokenPre').textContent)">Copy token</button>
+        </div>
+        <p id="adminMsg" class="err"></p>
+      </div>
+      <div id="userList"></div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+let TOKEN = localStorage.getItem("va_token") || "";
+let PENDING = null;   // {pending_id, editable}
+
+// ---------- tiny helpers ----------
+const $ = id => document.getElementById(id);
+function toast(msg, isErr) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.style.borderColor = isErr ? "var(--err)" : "var(--accent)";
+  t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500);
+}
+function copyText(s) { navigator.clipboard.writeText(s).then(() => toast("Copied")); }
+function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+
+async function apiCall(path, opts = {}) {
+  opts.headers = Object.assign({"Authorization": "Bearer " + TOKEN,
+                                "Content-Type": "application/json"}, opts.headers);
+  const r = await fetch(path, opts);
+  if (r.status === 401) { logout(); throw new Error("Signed out — token invalid"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ("Error " + r.status));
+  return data;
+}
+
+// ---------- login ----------
+async function doLogin() {
+  TOKEN = $("tokenInput").value.trim();
+  try {
+    const me = await apiCall("/api/me");
+    localStorage.setItem("va_token", TOKEN);
+    boot(me);
+  } catch (e) { $("loginMsg").textContent = e.message; }
+}
+function logout() {
+  localStorage.removeItem("va_token"); TOKEN = "";
+  $("appView").classList.add("hidden");
+  $("login").classList.remove("hidden");
+}
+function boot(me) {
+  $("login").classList.add("hidden");
+  $("appView").classList.remove("hidden");
+  $("who").textContent = "— " + me.name;
+  $("tab-admin").classList.toggle("hidden", !me.is_admin);
+  showTab("tasks");
+}
+
+// ---------- tabs ----------
+function showTab(name) {
+  for (const t of ["tasks", "review", "admin"]) {
+    $("view-" + t).classList.toggle("hidden", t !== name);
+    $("tab-" + t).classList.toggle("active", t === name);
+  }
+  if (name === "tasks") loadTasks();
+  if (name === "review") loadReviews();
+  if (name === "admin") loadUsers();
+}
+
+// ---------- tasks ----------
+async function loadTasks() {
+  const data = await apiCall("/api/tasks?filter=" + $("filterSel").value).catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  $("taskList").innerHTML = data.tasks.map(t => `
+    <div class="card row">
+      <div class="grow">
+        <div>${esc(t.title)} ${t.status === "snoozed" ? '<span class="badge snoozed">snoozed</span>' : ""}</div>
+        <div class="dim">${esc(t.due_label)}</div>
+      </div>
+      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
+      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>
+    </div>`).join("") || '<p class="dim">Nothing here — you\'re all clear.</p>';
+}
+async function taskAction(id, action) {
+  try {
+    const r = await apiCall(`/api/tasks/${id}/${action}`, {method: "POST", body: "{}"});
+    toast(r.message); loadTasks();
+  } catch (e) { toast(e.message, 1); }
+}
+
+// ---------- natural-language requests (same pipeline as the popup) ----------
+async function sendRequest() {
+  const text = $("reqInput").value.trim();
+  if (!text) return;
+  $("reqMsg").textContent = "Thinking…"; $("reqMsg").className = "dim";
+  try {
+    const r = await apiCall("/api/requests", {method: "POST",
+                            body: JSON.stringify({text, source: "web"})});
+    if (r.kind === "pending") {
+      PENDING = r;
+      $("pendingPreview").textContent = r.preview;
+      $("editLine").value = r.editable ?? "";
+      $("editLine").parentElement.classList.toggle("hidden", r.editable === null);
+      $("pendingErr").textContent = "";
+      $("pendingBox").classList.remove("hidden");
+      $("reqMsg").textContent = "";
+    } else {
+      finishRequest(r);
+    }
+  } catch (e) { $("reqMsg").textContent = e.message; $("reqMsg").className = "err"; }
+}
+async function confirmPending() {
+  if (!PENDING) return;
+  const line = $("editLine").value.trim();
+  const edited = (PENDING.editable !== null && line !== PENDING.editable) ? line : null;
+  try {
+    const r = await apiCall(`/api/pending/${PENDING.pending_id}/confirm`,
+                            {method: "POST", body: JSON.stringify({edited_line: edited})});
+    finishRequest(r);
+  } catch (e) { $("pendingErr").textContent = e.message; }   // 400 = fix the line, retry
+}
+async function cancelPending() {
+  if (!PENDING) return;
+  try {
+    const r = await apiCall(`/api/pending/${PENDING.pending_id}/cancel`, {method: "POST", body: "{}"});
+    finishRequest(r);
+  } catch (e) { $("pendingErr").textContent = e.message; }
+}
+function finishRequest(r) {
+  PENDING = null;
+  $("pendingBox").classList.add("hidden");
+  $("reqInput").value = "";
+  $("reqMsg").textContent = r.message; $("reqMsg").className = r.ok ? "ok" : "err";
+  loadTasks();
+}
+
+// ---------- training review ----------
+function yamlSuggestion(rv) {
+  // Build a ready-to-paste examples.yaml entry from a corrected parse.
+  const d = rv.details || {};
+  if (rv.event_type === "corrected" && d.corrected) {
+    const due = d.corrected.due_at ? `, due_at: "${d.corrected.due_at}"` : ", due_at: null";
+    return `- input: "${d.raw_transcript || rv.raw_transcript}"\n` +
+           `  output: {intent: ${rv.intent}, title: "${d.corrected.title}"${due}, confidence: high}`;
+  }
+  return `- input: "${(d.raw_transcript || rv.raw_transcript) ?? ""}"\n` +
+         `  output: {intent: <fill in the right intent>, title: "<right title>", due_at: <time or null>, confidence: high}`;
+}
+async function loadReviews() {
+  const data = await apiCall("/api/reviews").catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  $("reviewList").innerHTML = data.reviews.map(rv => {
+    const y = yamlSuggestion(rv);
+    return `
+    <div class="card">
+      <div class="row">
+        <span class="badge ${rv.event_type}">${rv.event_type}</span>
+        <span class="grow">“${esc(rv.raw_transcript)}”</span>
+        <span class="dim">${new Date(rv.occurred_at).toLocaleString()}</span>
+      </div>
+      <pre>${esc(y)}</pre>
+      <button class="small" style="margin-top:8px" onclick='copyText(${JSON.stringify(y)})'>Copy YAML</button>
+    </div>`;
+  }).join("") || '<p class="dim">No corrections or rejections yet — the model is behaving.</p>';
+}
+
+// ---------- admin ----------
+async function loadUsers() {
+  const data = await apiCall("/api/admin/users").catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  $("userList").innerHTML = data.users.map(u => `
+    <div class="card row">
+      <span class="grow">${esc(u.name)}</span>
+      ${u.is_admin ? '<span class="badge">admin</span>' : ""}
+      <span class="dim">id ${u.id}</span>
+    </div>`).join("");
+}
+async function createUser() {
+  const name = $("newUserName").value.trim();
+  if (!name) return;
+  $("adminMsg").textContent = "";
+  try {
+    const r = await apiCall("/api/admin/users", {method: "POST",
+                            body: JSON.stringify({name})});
+    $("newTokenPre").textContent = r.token;
+    $("newTokenBox").classList.remove("hidden");
+    $("newUserName").value = "";
+    loadUsers();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+// ---------- start ----------
+(async () => {
+  if (TOKEN) {
+    try { boot(await apiCall("/api/me")); return; } catch (e) { /* fall through */ }
+  }
+  $("login").classList.remove("hidden");
+})();
+</script>
+</body>
+</html>

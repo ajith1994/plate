@@ -1,0 +1,13 @@
+# Client dependencies (any machine you type/talk from).
+# pip install -r requirements-client.txt
+
+requests>=2.31               # HTTP calls to the server
+PyYAML>=6.0                  # reads config.yaml
+keyboard>=0.13               # global hotkeys
+pystray>=0.19                # system tray icon
+Pillow>=10.0                 # used by pystray to draw the tray icon
+winotify>=1.1                # Windows toast notifications (skipped on other OS)
+
+# --- Phase 2+ (voice capture happens client-side) ---
+# sounddevice>=0.4           # microphone capture
+# numpy>=1.26                # audio buffers

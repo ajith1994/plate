@@ -1,0 +1,32 @@
+# SERVER configuration.
+# Copy this file to config.yaml (same folder) and edit it.
+# config.yaml is gitignored so your password never lands in the repository.
+
+server:
+  host: "0.0.0.0"                   # listen on all interfaces (Tailscale included)
+  port: 8765
+
+llm:
+  model: "qwen3:8b"                 # any instruct model pulled into Ollama
+  ollama_url: "http://localhost:11434"
+
+stt:                                # speech-to-text (Phase 2 — voice)
+  model_size: "small"               # faster-whisper size; try "medium" if accuracy lacks
+  language: "en"
+
+database:
+  host: "localhost"
+  port: 5433                        # must match the host port in docker-compose.yml
+  dbname: "assistant"
+  user: "assistant"
+  password: "CHANGE_ME"             # must match POSTGRES_PASSWORD in docker-compose.yml
+
+confirmation:
+  mode: true                        # true = ask before saving; false = save and inform
+  timeout_seconds: 120              # unanswered confirmations auto-confirm after this
+
+nudges:
+  first_after_hours: 3              # first nudge for a dateless open task (Phase 3)
+  backoff_multiplier: 2             # 3h -> 6h -> 12h -> ...
+
+timezone: "Europe/Rome"             # your IANA timezone, e.g. "America/New_York"

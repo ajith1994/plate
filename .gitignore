@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Real configuration — contains your database password / API token.
+# Copy config.example.yaml to config.yaml; only the example is committed.
+config.yaml
+
+# Docker environment file — contains the real database password.
+.env
+
+# Project handover notes — personal info, stays local.
+voice_assistant_handover.md
+
+# Logs
+*.log
+logs/
+
+# OS clutter
+Thumbs.db
+.DS_Store

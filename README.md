@@ -1,0 +1,175 @@
+# Plate
+
+*"What's on my plate today?"*
+
+Plate is a fully local, private voice/text task assistant with a client-server design. Press a hotkey on any of your machines, and say or type things like:
+
+- "Remind me to call Alex at 2"
+- "I have to request new certificates today"
+- "What's on my plate today?"
+
+One **server** (your main machine) runs the language model via [Ollama](https://ollama.com), stores everything in PostgreSQL, and fires reminders. Thin **clients** (any machine — desktop, laptop) provide the hotkey popup and toast notifications. Multiple users are supported, each with their own tasks and a personal API token. **No cloud AI — your requests never leave your machines** (use a private network like [Tailscale](https://tailscale.com) to connect clients from outside your home).
+
+## How it works
+
+```
+CLIENT (any machine)                      SERVER (one machine)
+┌──────────────────────┐   HTTP + token   ┌─────────────────────────────────┐
+│ tray icon · hotkey   │ ───────────────▶ │ api.py (FastAPI)                │
+│ popup (text_input)   │                  │   └▶ brain.py    — LLM → JSON   │
+│ toasts (notify)      │ ◀─────────────── │   └▶ confirm.py  — confirmation │
+│ notification polling │    responses     │   └▶ dispatcher  — → handlers/  │
+└──────────────────────┘                  │ db.py (PostgreSQL) · scheduler  │
+                                          └─────────────────────────────────┘
+```
+
+Adding a capability = one handler function + one line in the handler table + a few examples in `examples.yaml`. Handlers never write SQL or compose notifications themselves — they go through `ctx.db` and `ctx.notify`.
+
+## Server setup (the machine with a GPU)
+
+Prerequisites: Windows/Linux/macOS, Python 3.10+, [Docker](https://docs.docker.com/desktop/) (for PostgreSQL), [Ollama](https://ollama.com) with a small instruct model:
+
+```
+ollama pull qwen3:8b        # or any fast 4B–8B instruct model
+```
+
+Then:
+
+```
+git clone https://github.com/ajith1994/plate.git
+cd plate
+python -m venv .venv
+.venv\Scripts\activate      # Linux/macOS: source .venv/bin/activate
+python -m pip install -r requirements-server.txt
+```
+
+> Tip: use `python -m pip` (not bare `pip`) so packages always land in the
+> active environment. If you use [uv](https://docs.astral.sh/uv/):
+> `uv pip install -r requirements-server.txt`.
+
+1. **Database:** create a file named `.env` next to `docker-compose.yml` containing `POSTGRES_PASSWORD=yourpassword`, then `docker compose up -d`. (Tables are created automatically on first run.)
+2. **Configure:** copy `server/config.example.yaml` to `server/config.yaml`; set the same password, your model name, and your [IANA timezone](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
+3. **Create your user** (from the `server/` directory):
+
+   ```
+   cd server
+   python create_user.py YourName
+   ```
+
+   This prints an API token — you'll paste it into each of your clients.
+4. **Run:**
+
+   ```
+   python main.py
+   ```
+
+## Client setup (any machine you type from)
+
+```
+python -m pip install -r requirements-client.txt
+```
+
+1. Copy `client/config.example.yaml` to `client/config.yaml`.
+2. Set `server_url` — `http://localhost:8765` on the server machine itself, or `http://<tailscale-ip>:8765` from another machine (install [Tailscale](https://tailscale.com) on both, free for personal use; the IP is shown in the Tailscale app).
+3. Paste your token from `create_user.py`.
+4. From the `client/` directory:
+
+   ```
+   python main.py
+   ```
+
+A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the popup.
+
+## Web UI (no install needed)
+
+The server also serves a browser interface at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. It offers:
+
+- **Tasks** — view today/all/overdue, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / Dismiss buttons
+- **Training review** — every rejected or corrected parse with a ready-to-paste `examples.yaml` suggestion
+- **Users** (admins only) — create users and issue tokens from the browser
+
+The first user created with `create_user.py` is automatically an admin.
+
+## Usage
+
+Type a request and press Enter. With confirmation mode on (the default), the popup pre-fills the input line with the interpretation in an editable form (`Title @ 2026-07-04 15:00`). Three options:
+
+- **Enter** — confirm as-is
+- **edit the line, then Enter** — save your refined version (logged as a `corrected` event: the best training data)
+- **Esc** — cancel (logged as `rejected`, also training data)
+
+Unanswered confirmations auto-confirm after 2 minutes, so nothing gets lost. Reminders arrive as toast notifications on every client you're logged into (polled every 15 s).
+
+### Multiple users
+
+Run `python create_user.py <name>` on the server once per person. Each user sees only their own tasks. Tokens work like passwords — anyone holding one can act as that user.
+
+### Teaching it your phrasing
+
+`server/examples.yaml` is both the model's teaching material and the test suite. When the assistant misparses something, add the sentence with the correct JSON to that file. Corrections you make in the popup are stored in the database:
+
+```sql
+SELECT details FROM events WHERE event_type IN ('corrected', 'rejected');
+```
+
+## Testing
+
+```
+pytest
+```
+
+`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output. It needs Ollama running; otherwise the tests skip.
+
+## Project layout
+
+```
+server/
+  main.py          entry point: API + scheduler
+  api.py           HTTP endpoints (FastAPI); token auth
+  core.py          handle_request(text, source) — the one door for all inputs
+  brain.py         LLM call with schema-constrained JSON output
+  confirm.py       confirmation gate (confirm / edit / cancel)
+  dispatcher.py    intent -> handler table
+  handlers/        one file per capability area
+  db.py            ALL database access (multi-user)
+  messages.py      ALL user-facing text (server composes, clients display)
+  scheduler.py     background jobs -> notifications outbox
+  create_user.py   CLI: add a user, print their token
+  static/          the web UI (single HTML page, no build step)
+  schema.sql       tables (applied automatically)
+  examples.yaml    few-shot examples = personalization + regression tests
+client/
+  main.py          entry point: tray, hotkey, notification polling
+  api_client.py    the only file that talks to the server
+  text_input.py    the popup (tkinter)
+  notify.py        toasts (Windows-specific bits isolated here)
+tests/             regression tests
+docker-compose.yml PostgreSQL 16
+```
+
+## Roadmap
+
+- **Done:** typed pipeline, confirmation gate with edit-and-confirm, client-server split, multi-user, web UI (tasks, training review, user admin)
+- **Phase 2:** push-to-talk voice input (recording client-side, transcription server-side on the GPU)
+- **Phase 3:** follow-up loop — due reminders, nudges, quiet hours, spoken replies
+- **Phase 4:** fuzzy matching upgrades, tray polish, run at startup
+- **Ideas:** Telegram bot, Obsidian sync, recurring tasks, phone-friendly web polish
+
+## Troubleshooting
+
+Both the server's database check and its Ollama check fail fast at startup with a checklist — read those messages first. Common issues:
+
+- **Port 5432 already in use** when starting Docker: another PostgreSQL is running. This project maps the container to host port **5433** for exactly that reason; keep `database.port: 5433` in `server/config.yaml` in sync with `docker-compose.yml`.
+- **Password mismatch / can't connect after changing the password:** PostgreSQL bakes the password into the data volume on FIRST start. Changing `.env` later has no effect until you reset: `docker compose down -v && docker compose up -d` (deletes the container's data).
+- **Model not found:** run `ollama list` and either `ollama pull <model>` or set `llm.model` in `server/config.yaml` to a model you have. Prefer plain instruct models — "thinking" models (e.g. Qwen 3) answer correctly but take 20–60 s per request.
+- **Slow responses despite a good GPU:** something else may be occupying video memory. Check `ollama ps` — you want "100% GPU". The first request after startup is always slower (model loading).
+- **Remote client can't reach the server:** Windows Firewall on the server must allow Python to accept connections (allow for private networks when prompted). Verify with a browser: `http://<tailscale-ip>:8765/api/health` should show `{"status":"ok"}`.
+- **`pip install` succeeded but imports fail:** your `pip` and `python` point to different Pythons. Use `python -m pip install ...` inside the activated venv.
+
+## Privacy & security
+
+The language model, transcription (Phase 2), and storage run on your server. Clients talk to it over your private network — with Tailscale, traffic is end-to-end encrypted and nothing is exposed to the public internet. Don't port-forward the server to the open internet: the token auth here is designed for a private network, not for hostile traffic.
+
+## License
+
+[MIT](LICENSE) — use it, fork it, build on it.

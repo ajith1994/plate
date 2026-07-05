@@ -1,0 +1,24 @@
+# Starts PostgreSQL 16 in a container. One command: docker compose up -d
+# Data survives restarts in the named volume "assistant_pgdata".
+services:
+  db:
+    image: postgres:16
+    container_name: assistant-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: assistant
+      POSTGRES_USER: assistant
+      # Set the real password in a file named ".env" next to this file
+      # (gitignored), containing one line:  POSTGRES_PASSWORD=yourpassword
+      # It must match database.password in server/config.yaml.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME}
+    ports:
+      # host:container — using 5433 on the host avoids clashing with any
+      # PostgreSQL already running on the default port 5432.
+      # Must match database.port in config.yaml.
+      - "5433:5432"
+    volumes:
+      - assistant_pgdata:/var/lib/postgresql/data
+
+volumes:
+  assistant_pgdata:

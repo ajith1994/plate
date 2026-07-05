@@ -1,0 +1,57 @@
+-- Database schema. Applied automatically by db.py on startup (idempotent:
+-- IF NOT EXISTS means running it twice is harmless).
+-- NOTE: if you upgraded from the single-user version, reset the database
+-- (docker compose down -v && docker compose up -d) — columns changed.
+
+CREATE TABLE IF NOT EXISTS users (
+    id          SERIAL PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    token       TEXT NOT NULL UNIQUE,   -- API token; created by create_user.py
+    is_admin    BOOLEAN NOT NULL DEFAULT false,  -- may create users via the web UI
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Upgrade path for databases created before the web UI existed:
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id              SERIAL PRIMARY KEY,
+    user_id         INT NOT NULL REFERENCES users(id),
+    title           TEXT NOT NULL,
+    intent          TEXT NOT NULL,          -- create_task / create_reminder
+    status          TEXT NOT NULL DEFAULT 'open',
+                    -- pending_confirmation / open / done / snoozed / cancelled
+    due_at          TIMESTAMPTZ,            -- NULL for open-ended tasks
+    source          TEXT NOT NULL,          -- 'voice' | 'text'
+    raw_transcript  TEXT,                   -- exactly what was heard/typed
+    notes           TEXT,
+    last_nudged_at  TIMESTAMPTZ,
+    nudge_count     INT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id          SERIAL PRIMARY KEY,
+    task_id     INT REFERENCES tasks(id),
+    event_type  TEXT NOT NULL,
+       -- created / confirmed / corrected / auto_confirmed / rejected
+       -- / reminded / nudged / completed / snoozed / cancelled
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    details     JSONB                       -- e.g. the parsed JSON, correction info
+);
+
+-- Outbox for client notifications: the scheduler writes rows here, clients
+-- poll GET /api/notifications and rows are marked delivered.
+CREATE TABLE IF NOT EXISTS notifications (
+    id           SERIAL PRIMARY KEY,
+    user_id      INT NOT NULL REFERENCES users(id),
+    title        TEXT NOT NULL,
+    body         TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    delivered_at TIMESTAMPTZ                -- NULL = not yet picked up
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON tasks (status, due_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_undelivered
+    ON notifications (user_id) WHERE delivered_at IS NULL;
