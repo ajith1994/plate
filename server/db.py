@@ -10,8 +10,9 @@ connection drops (say, the Docker container restarted) it heals itself with
 one reconnect attempt.
 
 Multi-user: every task belongs to a user (tasks.user_id); all task queries
-filter by it. Events hang off tasks. The notifications table is an outbox
-that clients poll.
+filter by it. Events hang off tasks. Notifications are a per-user stream that
+every device reads with its own cursor (see notifications_after). Per-user
+preferences live in users.settings (JSONB).
 """
 
 import logging
@@ -28,6 +29,10 @@ from psycopg.types.json import Json
 log = logging.getLogger(__name__)
 
 SCHEMA_FILE = Path(__file__).parent / "schema.sql"
+
+# Filters accepted by list_tasks. "today"/"all"/"overdue" show open work;
+# the rest exist for browsing history in the web UI.
+TASK_FILTERS = ("today", "all", "overdue", "done", "dismissed", "everything")
 
 
 class Database:
@@ -126,6 +131,15 @@ class Database:
         return self._run("SELECT id, name, is_admin, created_at FROM users ORDER BY id",
                          fetch="all")
 
+    def get_settings(self, user_id: int) -> dict:
+        row = self._run("SELECT settings FROM users WHERE id = %s", (user_id,),
+                        fetch="one")
+        return (row or {}).get("settings") or {}
+
+    def save_settings(self, user_id: int, settings: dict) -> None:
+        self._run("UPDATE users SET settings = %s WHERE id = %s",
+                  (Json(settings), user_id))
+
     # ---------- tasks ----------
 
     def create_task(self, *, user_id: int, title: str, intent: str, due_at,
@@ -147,9 +161,12 @@ class Database:
                   (status, task_id))
 
     def update_task(self, task_id: int, *, title: str, due_at) -> None:
-        """Apply a user's edit from the confirmation step."""
+        """Apply a user's edit (from the confirmation step or a later re-edit).
+        Resets the reminder counters: a new due time earns fresh reminders."""
         self._run(
-            "UPDATE tasks SET title = %s, due_at = %s, updated_at = now() WHERE id = %s",
+            """UPDATE tasks SET title = %s, due_at = %s,
+                   last_reminded_at = NULL, reminded_count = 0, updated_at = now()
+               WHERE id = %s""",
             (title, self._to_dt(due_at), task_id),
         )
 
@@ -157,25 +174,43 @@ class Database:
         self.set_status(task_id, "done")
 
     def snooze_task(self, task_id: int, new_due_at) -> None:
+        """Push the due time back and reset the re-remind counters so the
+        snoozed task earns a fresh round of reminders at its new time."""
         self._run(
-            """UPDATE tasks SET due_at = %s, status = 'snoozed', updated_at = now()
+            """UPDATE tasks SET due_at = %s, status = 'snoozed',
+                   last_reminded_at = NULL, reminded_count = 0, updated_at = now()
                WHERE id = %s""",
             (self._to_dt(new_due_at), task_id),
         )
 
     def list_tasks(self, user_id: int, filter_: str = "today") -> list[dict]:
-        """One user's open items. Filters: 'today' (due today, overdue, or
-        dateless), 'overdue', or 'all'."""
-        base = "SELECT * FROM tasks WHERE user_id = %s AND status IN ('open', 'snoozed')"
-        order = " ORDER BY due_at NULLS LAST, created_at"
+        """One user's tasks. Open work: 'today' (due today, overdue, or
+        dateless), 'all' (every open item), 'overdue'. History: 'done',
+        'dismissed' (cancelled), 'everything' (any status, newest first)."""
+        open_base = ("SELECT * FROM tasks WHERE user_id = %s "
+                     "AND status IN ('open', 'snoozed')")
+        open_order = " ORDER BY due_at NULLS LAST, created_at"
         if filter_ == "overdue":
-            return self._run(base + " AND due_at < now()" + order, (user_id,), fetch="all")
+            return self._run(open_base + " AND due_at < now()" + open_order,
+                             (user_id,), fetch="all")
         if filter_ == "today":
             now = datetime.now(self.tz)
             end_of_today = datetime.combine(now.date(), time(23, 59, 59), self.tz)
-            return self._run(base + " AND (due_at IS NULL OR due_at <= %s)" + order,
+            return self._run(open_base + " AND (due_at IS NULL OR due_at <= %s)" + open_order,
                              (user_id, end_of_today), fetch="all")
-        return self._run(base + order, (user_id,), fetch="all")  # 'all'
+        if filter_ == "done":
+            return self._run(
+                "SELECT * FROM tasks WHERE user_id = %s AND status = 'done' "
+                "ORDER BY updated_at DESC LIMIT 100", (user_id,), fetch="all")
+        if filter_ == "dismissed":
+            return self._run(
+                "SELECT * FROM tasks WHERE user_id = %s AND status = 'cancelled' "
+                "ORDER BY updated_at DESC LIMIT 100", (user_id,), fetch="all")
+        if filter_ == "everything":
+            return self._run(
+                "SELECT * FROM tasks WHERE user_id = %s "
+                "ORDER BY updated_at DESC LIMIT 200", (user_id,), fetch="all")
+        return self._run(open_base + open_order, (user_id,), fetch="all")  # 'all'
 
     def find_open_tasks_by_reference(self, user_id: int, reference: str,
                                      limit: int = 5) -> list[dict]:
@@ -183,7 +218,7 @@ class Database:
         Pass 1: the whole reference as a substring of the title.
         Pass 2: any single word of it (3+ letters) — so "checkin notes" still
         finds a task titled "Write check-in notes" via "notes".
-        (Phase 4 may upgrade this to trigram similarity via pg_trgm.)"""
+        (May be upgraded to trigram similarity via pg_trgm later.)"""
         sql = """SELECT * FROM tasks
                  WHERE user_id = %s AND status IN ('open', 'snoozed')
                    AND title ILIKE ANY(%s)
@@ -205,6 +240,48 @@ class Database:
             (seconds,), fetch="all",
         )
 
+    # ---------- scheduler support (follow-up loop) ----------
+
+    def due_tasks_within(self, minutes: int) -> list[dict]:
+        """Open/snoozed tasks whose due time is within the next N minutes or
+        already past. The scheduler filters per-user lead time and re-remind
+        pacing in Python — this just narrows the candidates cheaply."""
+        return self._run(
+            """SELECT * FROM tasks
+               WHERE status IN ('open', 'snoozed') AND due_at IS NOT NULL
+                 AND due_at <= now() + make_interval(mins => %s)""",
+            (minutes,), fetch="all",
+        )
+
+    def dateless_open_tasks(self) -> list[dict]:
+        return self._run(
+            "SELECT * FROM tasks WHERE status = 'open' AND due_at IS NULL",
+            fetch="all",
+        )
+
+    def mark_reminded(self, task_id: int) -> None:
+        self._run(
+            """UPDATE tasks SET last_reminded_at = now(),
+                   reminded_count = reminded_count + 1 WHERE id = %s""",
+            (task_id,),
+        )
+
+    def mark_nudged(self, task_id: int) -> None:
+        self._run(
+            """UPDATE tasks SET last_nudged_at = now(),
+                   nudge_count = nudge_count + 1 WHERE id = %s""",
+            (task_id,),
+        )
+
+    # ---------- events (audit log) ----------
+
+    def log_event(self, task_id: int | None, event_type: str,
+                  details: dict | None = None) -> None:
+        self._run(
+            "INSERT INTO events (task_id, event_type, details) VALUES (%s, %s, %s)",
+            (task_id, event_type, Json(details) if details is not None else None),
+        )
+
     def list_review_events(self, user_id: int, limit: int = 50) -> list[dict]:
         """This user's corrected/rejected parses — the training-data feed
         the web UI shows so misparses can become examples.yaml entries."""
@@ -217,16 +294,10 @@ class Database:
             (user_id, limit), fetch="all",
         )
 
-    # ---------- events (audit log) ----------
-
-    def log_event(self, task_id: int | None, event_type: str,
-                  details: dict | None = None) -> None:
-        self._run(
-            "INSERT INTO events (task_id, event_type, details) VALUES (%s, %s, %s)",
-            (task_id, event_type, Json(details) if details is not None else None),
-        )
-
-    # ---------- notifications outbox ----------
+    # ---------- notifications stream ----------
+    # Every device (tray client, browser tab) reads the same per-user stream
+    # with its OWN cursor (the last notification id it has seen), so all
+    # devices get every notification exactly once each.
 
     def add_notification(self, user_id: int, title: str, body: str = "") -> None:
         self._run(
@@ -234,12 +305,17 @@ class Database:
             (user_id, title, body),
         )
 
-    def pop_notifications(self, user_id: int) -> list[dict]:
-        """Return this user's undelivered notifications and mark them delivered
-        in the same statement (atomic — no double delivery to two clients)."""
+    def latest_notification_id(self, user_id: int) -> int:
+        row = self._run(
+            "SELECT COALESCE(MAX(id), 0) AS latest FROM notifications WHERE user_id = %s",
+            (user_id,), fetch="one",
+        )
+        return row["latest"]
+
+    def notifications_after(self, user_id: int, after_id: int,
+                            limit: int = 50) -> list[dict]:
         return self._run(
-            """UPDATE notifications SET delivered_at = now()
-               WHERE user_id = %s AND delivered_at IS NULL
-               RETURNING id, title, body, created_at""",
-            (user_id,), fetch="all",
+            """SELECT id, title, body, created_at FROM notifications
+               WHERE user_id = %s AND id > %s ORDER BY id LIMIT %s""",
+            (user_id, after_id, limit), fetch="all",
         )

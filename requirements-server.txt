@@ -9,5 +9,4 @@ PyYAML>=6.0                  # reads config.yaml and examples.yaml
 APScheduler>=3.10            # background jobs (auto-confirm, reminders later)
 pytest>=8.0                  # test runner
 
-# --- Phase 2+ (voice; transcription runs server-side on the GPU) ---
-# faster-whisper>=1.0        # local speech-to-text
+faster-whisper>=1.0          # local speech-to-text (voice input)

@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Upgrade path for databases created before the web UI existed:
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+-- Per-user notification preferences (see prefs.py; edited in the web UI):
+ALTER TABLE users ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS tasks (
     id              SERIAL PRIMARY KEY,
@@ -35,7 +37,7 @@ CREATE TABLE IF NOT EXISTS events (
     id          SERIAL PRIMARY KEY,
     task_id     INT REFERENCES tasks(id),
     event_type  TEXT NOT NULL,
-       -- created / confirmed / corrected / auto_confirmed / rejected
+       -- created / confirmed / corrected / edited / auto_confirmed / rejected
        -- / reminded / nudged / completed / snoozed / cancelled
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     details     JSONB                       -- e.g. the parsed JSON, correction info
@@ -51,6 +53,10 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     delivered_at TIMESTAMPTZ                -- NULL = not yet picked up
 );
+
+-- Reminder bookkeeping (added with the Phase 3 follow-up loop):
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS last_reminded_at TIMESTAMPTZ;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reminded_count INT NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON tasks (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_undelivered

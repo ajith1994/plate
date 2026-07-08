@@ -58,6 +58,9 @@ class Messages:
     def msg_added(self, parsed: dict) -> str:
         return f"Added — {self.describe(parsed)}"
 
+    def msg_edited(self, parsed: dict) -> str:
+        return f"Updated — {self.describe(parsed)}"
+
     def msg_cancelled(self) -> str:
         return "Cancelled — nothing saved."
 
@@ -91,3 +94,9 @@ class Messages:
 
     def msg_auto_confirmed(self, task: dict) -> str:
         return f"Auto-confirmed (no answer): {task['title']} — {self.format_due(task['due_at'])}"
+
+    def msg_reminder(self, task: dict) -> str:
+        return f"{task['title']} — {self.format_due(task['due_at'])}"
+
+    def msg_nudge(self, task: dict) -> str:
+        return f"{task['title']} — still open, no due date. Do, snooze, or dismiss it."

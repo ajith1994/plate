@@ -40,8 +40,14 @@
   .badge.corrected { color: var(--warn); }
   .badge.rejected { color: var(--err); }
   .badge.snoozed { color: var(--accent); }
+  .badge.overdue { color: var(--err); }
+  .badge.done { color: var(--ok); }
+  .badge.cancelled { color: var(--dim); text-decoration: line-through; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
+  .field label { font-size: 12.5px; color: var(--dim); }
   pre { background: var(--field); border-radius: 8px; padding: 10px;
         overflow-x: auto; font-size: 12.5px; margin: 8px 0 0; white-space: pre-wrap; }
+  #micBtn.rec { background: var(--err); color: #11111b; font-weight: 700; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
            background: var(--field); border: 1px solid var(--accent);
            padding: 10px 18px; border-radius: 10px; display: none; max-width: 90%; }
@@ -67,6 +73,7 @@
     <div class="tabs">
       <button id="tab-tasks" class="active" onclick="showTab('tasks')">Tasks</button>
       <button id="tab-review" onclick="showTab('review')">Training review</button>
+      <button id="tab-settings" onclick="showTab('settings')">Settings</button>
       <button id="tab-admin" class="hidden" onclick="showTab('admin')">Users</button>
       <span class="grow"></span>
       <button class="small" onclick="logout()">Sign out</button>
@@ -78,6 +85,7 @@
         <div class="row">
           <input id="reqInput" class="grow" placeholder='e.g. "remind me to call Alex at 2"'
                  onkeydown="if(event.key==='Enter')sendRequest()">
+          <button id="micBtn" onclick="toggleMic()" title="Voice input">🎤</button>
           <button class="primary" onclick="sendRequest()">Send</button>
         </div>
         <div id="pendingBox" class="hidden">
@@ -98,6 +106,9 @@
           <option value="today">Today</option>
           <option value="all">All open</option>
           <option value="overdue">Overdue</option>
+          <option value="done">Done</option>
+          <option value="dismissed">Dismissed</option>
+          <option value="everything">Everything</option>
         </select>
         <button class="small" onclick="loadTasks()">Refresh</button>
       </div>
@@ -110,6 +121,32 @@
       (<span class="badge corrected">corrected</span>) requests. Copy the suggested YAML into
       <code>server/examples.yaml</code> to teach the assistant — every entry makes it smarter.</p>
       <div id="reviewList"></div>
+    </div>
+
+    <!-- Settings -->
+    <div id="view-settings" class="hidden">
+      <div class="card">
+        <p class="dim" style="margin-top:0">When and how you're reminded. Stored on the server per user — applies on every device you use.</p>
+        <div class="row" style="gap:14px">
+          <div class="field"><label>Notifications from</label><input id="s_notify_from" type="time"></div>
+          <div class="field"><label>until</label><input id="s_notify_until" type="time"></div>
+          <div class="field"><label>Remind minutes BEFORE due (0 = at due time)</label><input id="s_remind_lead_minutes" type="number" min="0" max="60"></div>
+        </div>
+        <div class="row" style="gap:14px; margin-top:12px">
+          <div class="field"><label>Repeat unanswered reminder every (min)</label><input id="s_reremind_minutes" type="number" min="1" max="1440"></div>
+          <div class="field"><label>… at most (times)</label><input id="s_reremind_max" type="number" min="0" max="20"></div>
+        </div>
+        <div class="row" style="gap:14px; margin-top:12px">
+          <div class="field"><label><input id="s_nudges_enabled" type="checkbox" style="width:auto"> Nudge me about tasks without a due date</label></div>
+          <div class="field"><label>First nudge after (hours)</label><input id="s_nudge_first_hours" type="number" min="0.1" max="168" step="0.5"></div>
+          <div class="field"><label>Backoff multiplier</label><input id="s_nudge_backoff" type="number" min="1" max="10" step="0.5"></div>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="primary" onclick="saveSettings()">Save</button>
+          <span id="settingsMsg" class="dim"></span>
+        </div>
+      </div>
+      <p class="dim">Reminders appear as toasts on every machine running the tray client (checked every 15 s). Outside your notification window they wait and fire when it opens.</p>
     </div>
 
     <!-- Admin -->
@@ -179,33 +216,140 @@ function boot(me) {
   $("who").textContent = "— " + me.name;
   $("tab-admin").classList.toggle("hidden", !me.is_admin);
   showTab("tasks");
+  startNotifications();
+}
+
+// ---------- reminder notifications (browser) ----------
+// Same stream the tray client reads, with this tab's own cursor — every
+// device gets every reminder once. Uses system notifications if allowed,
+// otherwise the in-page toast.
+let notifCursor = null;
+let notifTimer = null;
+function startNotifications() {
+  if (notifTimer) return;
+  if ("Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission();
+  }
+  pollNotifs();
+  notifTimer = setInterval(pollNotifs, 15000);
+}
+async function pollNotifs() {
+  try {
+    const q = notifCursor === null ? "" : "?after=" + notifCursor;
+    const data = await apiCall("/api/notifications" + q);
+    if (notifCursor !== null) {
+      for (const n of data.notifications) {
+        if ("Notification" in window && Notification.permission === "granted") {
+          new Notification("Plate — " + n.title, {body: n.body});
+        } else {
+          toast(n.title + ": " + n.body);
+        }
+      }
+      if (data.notifications.length && !$("view-tasks").classList.contains("hidden")) {
+        loadTasks();   // a fired reminder often changes the list
+      }
+    }
+    notifCursor = data.latest_id;
+  } catch (e) { /* server briefly unreachable — try again next tick */ }
 }
 
 // ---------- tabs ----------
 function showTab(name) {
-  for (const t of ["tasks", "review", "admin"]) {
+  for (const t of ["tasks", "review", "settings", "admin"]) {
     $("view-" + t).classList.toggle("hidden", t !== name);
     $("tab-" + t).classList.toggle("active", t === name);
   }
   if (name === "tasks") loadTasks();
   if (name === "review") loadReviews();
+  if (name === "settings") loadSettings();
   if (name === "admin") loadUsers();
 }
 
+// ---------- settings ----------
+const SETTING_KEYS = ["notify_from", "notify_until", "remind_lead_minutes",
+                      "reremind_minutes", "reremind_max", "nudges_enabled",
+                      "nudge_first_hours", "nudge_backoff"];
+async function loadSettings() {
+  const data = await apiCall("/api/settings").catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  for (const k of SETTING_KEYS) {
+    const el = $("s_" + k);
+    if (el.type === "checkbox") el.checked = !!data.settings[k];
+    else el.value = data.settings[k];
+  }
+  $("settingsMsg").textContent = "";
+}
+async function saveSettings() {
+  const settings = {};
+  for (const k of SETTING_KEYS) {
+    const el = $("s_" + k);
+    settings[k] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  try {
+    await apiCall("/api/settings", {method: "PUT", body: JSON.stringify({settings})});
+    $("settingsMsg").textContent = "Saved ✓"; $("settingsMsg").className = "ok";
+  } catch (e) {
+    $("settingsMsg").textContent = e.message; $("settingsMsg").className = "err";
+  }
+}
+
 // ---------- tasks ----------
+let TASKS = {};
+function taskBadges(t) {
+  let b = "";
+  if (t.overdue) b += '<span class="badge overdue">overdue</span> ';
+  if (t.status === "snoozed") b += '<span class="badge snoozed">snoozed</span> ';
+  if (t.status === "done") b += '<span class="badge done">done</span> ';
+  if (t.status === "cancelled") b += '<span class="badge cancelled">dismissed</span> ';
+  if (t.status === "pending_confirmation") b += '<span class="badge">pending</span> ';
+  return b;
+}
 async function loadTasks() {
   const data = await apiCall("/api/tasks?filter=" + $("filterSel").value).catch(e => (toast(e.message, 1), null));
   if (!data) return;
-  $("taskList").innerHTML = data.tasks.map(t => `
-    <div class="card row">
-      <div class="grow">
-        <div>${esc(t.title)} ${t.status === "snoozed" ? '<span class="badge snoozed">snoozed</span>' : ""}</div>
-        <div class="dim">${esc(t.due_label)}</div>
-      </div>
+  TASKS = Object.fromEntries(data.tasks.map(t => [t.id, t]));
+  $("taskList").innerHTML = data.tasks.map(t => {
+    const active = t.status === "open" || t.status === "snoozed";
+    const buttons = active ? `
       <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
       <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>
-    </div>`).join("") || '<p class="dim">Nothing here — you\'re all clear.</p>';
+      <button class="small" onclick="editTask(${t.id})">Edit</button>
+      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>` : "";
+    return `
+    <div class="card row" id="task-${t.id}">
+      <div class="grow">
+        <div>${esc(t.title)} ${taskBadges(t)}</div>
+        <div class="dim">${esc(t.due_label)}</div>
+      </div>${buttons}
+    </div>`;
+  }).join("") || '<p class="dim">Nothing here — you\'re all clear.</p>';
+}
+
+// ---------- inline task editing ----------
+function editTask(id) {
+  const card = $("task-" + id);
+  card.innerHTML = `
+    <input id="edit-${id}" class="grow">
+    <button class="small primary" onclick="saveEdit(${id})">Save</button>
+    <button class="small" onclick="loadTasks()">Cancel</button>
+    <div class="err" id="editmsg-${id}" style="width:100%"></div>`;
+  const input = $("edit-" + id);
+  input.value = TASKS[id].editable;   // "Title @ YYYY-MM-DD HH:MM"
+  input.focus();
+  input.onkeydown = e => {
+    if (e.key === "Enter") saveEdit(id);
+    if (e.key === "Escape") loadTasks();
+  };
+}
+async function saveEdit(id) {
+  try {
+    const r = await apiCall(`/api/tasks/${id}`, {method: "PUT",
+      body: JSON.stringify({edited_line: $("edit-" + id).value})});
+    toast(r.message);
+    loadTasks();
+  } catch (e) {
+    $("editmsg-" + id).textContent = e.message;
+  }
 }
 async function taskAction(id, action) {
   try {
@@ -258,6 +402,55 @@ function finishRequest(r) {
   $("reqInput").value = "";
   $("reqMsg").textContent = r.message; $("reqMsg").className = r.ok ? "ok" : "err";
   loadTasks();
+}
+
+// ---------- voice input ----------
+let recorder = null;
+async function toggleMic() {
+  const btn = $("micBtn");
+  if (recorder && recorder.state === "recording") {   // second click = stop
+    recorder.stop();
+    return;
+  }
+  // Browsers only expose the microphone on secure pages (HTTPS or localhost).
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("Microphone needs HTTPS or localhost. Tip: 'tailscale serve' gives this server a private HTTPS address.", 1);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  } catch (e) {
+    toast("Microphone blocked: " + e.message, 1);
+    return;
+  }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());        // release the mic
+    btn.textContent = "🎤"; btn.classList.remove("rec");
+    $("reqMsg").textContent = "Transcribing…"; $("reqMsg").className = "dim";
+    try {
+      const blob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
+      const r = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + TOKEN},
+        body: blob,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.detail || ("Error " + r.status));
+      $("reqInput").value = data.text;
+      $("reqMsg").textContent = "Heard you — review the text, then press Send.";
+      $("reqInput").focus();
+    } catch (e) {
+      $("reqMsg").textContent = e.message; $("reqMsg").className = "err";
+    }
+  };
+  recorder.start();
+  btn.textContent = "■"; btn.classList.add("rec");
+  $("reqMsg").textContent = "Recording — click the button again to stop.";
+  $("reqMsg").className = "dim";
 }
 
 // ---------- training review ----------

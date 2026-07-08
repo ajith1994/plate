@@ -25,9 +25,10 @@ class ServerClient:
         self.base = cfg["server_url"].rstrip("/")
         self.headers = {"Authorization": f"Bearer {cfg['token']}"}
 
-    def _request(self, method: str, path: str, json=None, timeout=60) -> dict:
+    def _request(self, method: str, path: str, json=None, data=None,
+                 timeout=60) -> dict:
         try:
-            r = requests.request(method, self.base + path, json=json,
+            r = requests.request(method, self.base + path, json=json, data=data,
                                  headers=self.headers, timeout=timeout)
         except requests.exceptions.RequestException as e:
             raise ServerError(
@@ -38,7 +39,7 @@ class ServerClient:
             raise EditRejected(r.json().get("detail", "The server rejected the input"))
         if r.status_code == 401:
             raise ServerError("Invalid token — check client/config.yaml")
-        if r.status_code == 404:
+        if r.status_code in (404, 501):
             raise ServerError(r.json().get("detail", "Not found"))
         r.raise_for_status()
         return r.json()
@@ -58,5 +59,15 @@ class ServerClient:
     def cancel(self, pending_id: str) -> dict:
         return self._request("POST", f"/api/pending/{pending_id}/cancel", json={})
 
-    def poll_notifications(self) -> list[dict]:
-        return self._request("GET", "/api/notifications", timeout=10)["notifications"]
+    def transcribe(self, audio_bytes: bytes) -> str:
+        """Upload recorded audio; the server's Whisper model returns text.
+        Long timeout: the first call loads the model on the server."""
+        return self._request("POST", "/api/transcribe", data=audio_bytes,
+                             timeout=120)["text"]
+
+    def poll_notifications(self, after: int | None = None) -> dict:
+        """Notification stream with a per-device cursor. First call without
+        `after` returns just the starting cursor (latest_id); later calls
+        return anything newer. Response: {"latest_id": int, "notifications": [...]}"""
+        query = f"?after={after}" if after is not None else ""
+        return self._request("GET", "/api/notifications" + query, timeout=10)

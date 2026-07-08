@@ -10,9 +10,10 @@ llm:
   model: "qwen3:8b"                 # any instruct model pulled into Ollama
   ollama_url: "http://localhost:11434"
 
-stt:                                # speech-to-text (Phase 2 — voice)
+stt:                                # speech-to-text (voice input)
   model_size: "small"               # faster-whisper size; try "medium" if accuracy lacks
   language: "en"
+  device: "cpu"                     # "cuda" to use an NVIDIA GPU (needs CUDA libraries)
 
 database:
   host: "localhost"

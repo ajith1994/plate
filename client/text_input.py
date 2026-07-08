@@ -4,9 +4,11 @@ Threading rule: tkinter widgets may only be touched from the main (UI) thread.
 Network calls run on worker threads so typing never freezes; results hop back
 to the UI thread via the `post` callback provided by main.py.
 
-States: input -> thinking -> (confirm: Enter = yes, edit line = refine,
-Esc = no) -> done. The server does all interpretation; this popup only
-displays server responses and sends back the user's choice.
+Text flow:  input -> thinking -> (confirm: Enter = yes, edit line = refine,
+Esc = no) -> done.
+Voice flow: hold the push-to-talk key -> "Recording…" -> release ->
+"Transcribing…" -> the heard text lands in the entry for review -> Enter
+sends it through the same confirm flow (tagged source="voice").
 """
 
 import logging
@@ -24,6 +26,7 @@ FG = "#cdd6f4"
 DIM = "#9399b2"
 ACCENT = "#89b4fa"
 ERROR = "#f38ba8"
+OK = "#a6e3a1"
 
 WIDTH = 560
 
@@ -37,6 +40,7 @@ class TextPopup:
         self.pending: dict | None = None   # {"pending_id", "preview", "editable"}
         self._hide_job = None
         self._editable_original: str | None = None
+        self._source = "text"     # "voice" after a transcription fills the entry
 
     # ---------- window ----------
 
@@ -72,6 +76,44 @@ class TextPopup:
             self.win.destroy()
             self.win = None
         self.pending = None
+        self._source = "text"
+
+    # ---------- push-to-talk states (called via post from main.py) ----------
+
+    def can_record(self) -> bool:
+        """Don't let a recording trample an open confirmation."""
+        return self.pending is None
+
+    def show_recording(self) -> None:
+        self.show()
+        self._cancel_autohide()
+        self.entry.config(state="disabled")
+        self.status.config(text="● Recording — release the key when done.", fg=ERROR)
+
+    def show_transcribing(self) -> None:
+        if self.win is None:
+            return
+        self.status.config(text="Transcribing…", fg=DIM)
+
+    def fill_with_transcript(self, text: str) -> None:
+        """The server heard this. Put it in the entry for review — the user
+        presses Enter to send (or edits first, or Esc to drop it)."""
+        if self.win is None:
+            return
+        self.entry.config(state="normal")
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self.entry.focus_set()
+        self._source = "voice"
+        self.status.config(text="Heard you — Enter to send, or edit first. Esc = discard.",
+                           fg=OK)
+
+    def show_note(self, message: str, error: bool = False) -> None:
+        """Transient info like 'too short' or a transcription error."""
+        self.show()
+        self.entry.config(state="normal")
+        self.status.config(text=message, fg=ERROR if error else DIM)
+        self._hide_job = self.win.after(3000, self.hide)
 
     # ---------- events ----------
 
@@ -89,8 +131,9 @@ class TextPopup:
         text = self.entry.get().strip()
         if not text:
             return
+        source, self._source = self._source, "text"
         self._set_busy("Thinking…")
-        threading.Thread(target=self._run, args=(text,), daemon=True).start()
+        threading.Thread(target=self._run, args=(text, source), daemon=True).start()
 
     def _on_escape(self, event=None):
         if self.pending is not None:                 # confirm state: Esc = no
@@ -101,10 +144,10 @@ class TextPopup:
 
     # ---------- worker-thread plumbing ----------
 
-    def _run(self, text: str) -> None:
+    def _run(self, text: str, source: str) -> None:
         """Worker thread: send the request to the server."""
         try:
-            outcome = self.client.send_request(text)
+            outcome = self.client.send_request(text, source)
         except ServerError as e:
             outcome = {"kind": "result", "message": str(e), "ok": False}
         except Exception as e:

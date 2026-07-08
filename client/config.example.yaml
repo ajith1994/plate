@@ -14,5 +14,6 @@ token: "PASTE_YOUR_TOKEN_HERE"
 
 hotkeys:
   text_popup: "ctrl+shift+space"    # opens the typed-input popup
+  push_to_talk: "ctrl+space"        # hold to record, release to transcribe
 
 poll_seconds: 15                    # how often to ask the server for reminders

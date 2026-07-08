@@ -1,18 +1,28 @@
-"""The HTTP API — the server's front door. Clients (tray app now, web or
-Telegram later) talk only to these endpoints; everything behind them is the
-same pipeline as before: brain -> confirmation gate -> dispatcher -> handlers.
+"""The HTTP API — the server's front door. Clients (web page, tray app,
+phone later) talk only to these endpoints; everything behind them is the
+same pipeline: brain -> confirmation gate -> dispatcher -> handlers.
 
 Authentication: every request carries "Authorization: Bearer <token>";
-the token maps to a row in the users table (created by create_user.py).
+the token maps to a row in the users table (created by create_user.py or
+an admin in the web UI).
 
 Endpoints:
+  GET  /                               the web UI (static page)
   GET  /api/health                     liveness check, no auth
+  GET  /api/me                         who am I / am I admin
   POST /api/requests                   {text, source} -> result or pending
   POST /api/pending/{pid}/confirm      {edited_line?} -> result
   POST /api/pending/{pid}/cancel       -> result
-  GET  /api/notifications              undelivered reminders for this user
+  GET  /api/notifications?after=N      notification stream (per-device cursor)
+  POST /api/transcribe                 raw audio bytes -> {text}
+  GET  /api/tasks?filter=              tasks (today/all/overdue/done/dismissed/everything)
+  PUT  /api/tasks/{id}                 edit title/due time ("Title @ YYYY-MM-DD HH:MM")
+  POST /api/tasks/{id}/complete|snooze|dismiss
+  GET/PUT /api/settings                per-user notification preferences
+  GET  /api/reviews                    corrected/rejected parses (training data)
+  GET/POST /api/admin/users            admin-only user management
 
-The module-level db/brain/config/messages are wired up by main.py at startup.
+The module-level db/brain/config/messages/stt are wired by main.py at startup.
 """
 
 import logging
@@ -23,12 +33,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import core
-from confirm import PendingConfirmation, parse_editable
+import prefs
+from confirm import PendingConfirmation, parse_editable, to_editable
+from db import TASK_FILTERS
 from models import Context
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -42,6 +54,7 @@ db = None
 brain = None
 config = None
 messages = None
+stt = None
 
 # Confirmations waiting on a client's answer, keyed by a random id.
 # Held in memory: if the server restarts, pre-saved tasks still auto-confirm
@@ -134,11 +147,46 @@ def cancel_pending(pid: str, authorization: str | None = Header(None)):
     return {"kind": "result", "message": result.message, "ok": result.ok}
 
 
+# ---------------- notification stream ----------------
+
 @app.get("/api/notifications")
-def poll_notifications(authorization: str | None = Header(None)):
+def poll_notifications(after: int | None = None,
+                       authorization: str | None = Header(None)):
+    """Per-device notification stream. First call WITHOUT `after`: returns
+    just latest_id (the device's starting cursor — old notifications aren't
+    replayed). Later calls pass ?after=<cursor> and receive anything newer;
+    every device therefore gets every notification exactly once."""
     user = _user(authorization)
-    rows = db.pop_notifications(user["id"])
-    return {"notifications": [{"title": r["title"], "body": r["body"]} for r in rows]}
+    if after is None:
+        return {"latest_id": db.latest_notification_id(user["id"]),
+                "notifications": []}
+    rows = db.notifications_after(user["id"], after)
+    latest = rows[-1]["id"] if rows else after
+    return {"latest_id": latest,
+            "notifications": [{"title": r["title"], "body": r["body"]} for r in rows]}
+
+
+# ---------------- voice ----------------
+
+@app.post("/api/transcribe")
+async def transcribe(request: Request, authorization: str | None = Header(None)):
+    """Raw audio bytes in the body (webm/ogg/wav/mp3) -> {"text": ...}."""
+    _user(authorization)
+    if stt is None or not stt.available():
+        raise HTTPException(
+            501, "Speech-to-text isn't installed on the server — "
+                 "run: pip install faster-whisper  (then restart the server)")
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(400, "No audio received")
+    try:
+        text = stt.transcribe(audio)
+    except Exception as e:
+        log.exception("Transcription failed")
+        raise HTTPException(500, f"Transcription failed: {e}")
+    if not text:
+        raise HTTPException(400, "Couldn't hear anything — try again, closer to the microphone")
+    return {"text": text}
 
 
 # ---------------- web UI support ----------------
@@ -166,6 +214,10 @@ def _own_task(task_id: int, user: dict) -> dict:
 @app.get("/api/tasks")
 def list_tasks(filter: str = "today", authorization: str | None = Header(None)):
     user = _user(authorization)
+    if filter not in TASK_FILTERS:
+        raise HTTPException(400, f"filter must be one of: {', '.join(TASK_FILTERS)}")
+    tz = ZoneInfo(config["timezone"])
+    now = datetime.now(tz)
     rows = db.list_tasks(user["id"], filter)
     return {"tasks": [{
         "id": t["id"],
@@ -173,7 +225,41 @@ def list_tasks(filter: str = "today", authorization: str | None = Header(None)):
         "status": t["status"],
         "due_at": t["due_at"].isoformat() if t["due_at"] else None,
         "due_label": messages.format_due(t["due_at"]),
+        "overdue": bool(t["due_at"] and t["status"] in ("open", "snoozed")
+                        and t["due_at"] < now),
+        # One-line editable form for the web UI's Edit button.
+        "editable": to_editable(
+            {"title": t["title"],
+             "due_at": t["due_at"].isoformat() if t["due_at"] else None}, tz),
     } for t in rows]}
+
+
+class EditIn(BaseModel):
+    edited_line: str
+
+
+@app.put("/api/tasks/{task_id}")
+def edit_task(task_id: int, body: EditIn,
+              authorization: str | None = Header(None)):
+    """Edit a task after creation, same one-line format as confirmations:
+    'Title @ YYYY-MM-DD HH:MM' (or no @-part for no due date)."""
+    user = _user(authorization)
+    task = _own_task(task_id, user)
+    if task["status"] not in ("open", "snoozed"):
+        raise HTTPException(400, "Only open tasks can be edited")
+    try:
+        title, due_at = parse_editable(body.edited_line,
+                                       ZoneInfo(config["timezone"]))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    before = {"title": task["title"],
+              "due_at": task["due_at"].isoformat() if task["due_at"] else None}
+    db.update_task(task_id, title=title, due_at=due_at)
+    db.log_event(task_id, "edited", {"via": "web", "before": before,
+                                     "after": {"title": title, "due_at": due_at}})
+    msg = messages.msg_edited({"intent": task["intent"], "title": title,
+                               "due_at": due_at})
+    return {"kind": "result", "message": msg, "ok": True}
 
 
 @app.post("/api/tasks/{task_id}/complete")
@@ -207,6 +293,31 @@ def dismiss_task(task_id: int, authorization: str | None = Header(None)):
     db.set_status(task_id, "cancelled")
     db.log_event(task_id, "cancelled", {"via": "web"})
     return {"kind": "result", "message": messages.msg_cancelled(), "ok": True}
+
+
+# ---------------- per-user settings ----------------
+
+class SettingsIn(BaseModel):
+    settings: dict
+
+
+@app.get("/api/settings")
+def get_settings(authorization: str | None = Header(None)):
+    user = _user(authorization)
+    merged = prefs.merge(prefs.build_defaults(config), db.get_settings(user["id"]))
+    return {"settings": merged}
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn, authorization: str | None = Header(None)):
+    user = _user(authorization)
+    try:
+        cleaned = prefs.clean(body.settings)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    db.save_settings(user["id"], cleaned)
+    merged = prefs.merge(prefs.build_defaults(config), cleaned)
+    return {"settings": merged}
 
 
 @app.get("/api/reviews")

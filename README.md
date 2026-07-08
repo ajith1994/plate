@@ -78,17 +78,29 @@ python -m pip install -r requirements-client.txt
    python main.py
    ```
 
-A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the popup.
+A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the typed popup — or **hold Ctrl+Space and speak**: release the key, the recording is transcribed on the server, and the heard text appears in the popup for review. Enter sends it through the normal confirmation flow.
+
+(Windows: allow microphone access for desktop apps under Settings → Privacy & security → Microphone.)
 
 ## Web UI (no install needed)
 
 The server also serves a browser interface at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. It offers:
 
-- **Tasks** — view today/all/overdue, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / Dismiss buttons
+- **Tasks** — view today / all open / overdue / done / dismissed / everything, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / **Edit** / Dismiss buttons (Edit uses the same `Title @ YYYY-MM-DD HH:MM` line as confirmations; editing resets the reminder cycle for the new time)
+- **Settings** — your personal reminder behavior (notification window, lead time, repeats, nudges)
 - **Training review** — every rejected or corrected parse with a ready-to-paste `examples.yaml` suggestion
 - **Users** (admins only) — create users and issue tokens from the browser
 
 The first user created with `create_user.py` is automatically an admin.
+
+### Voice input
+
+Click the 🎤 button, speak, click again to stop. The browser records and uploads the audio; the server transcribes it locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (nothing leaves your machines) and drops the text into the request box for review before sending.
+
+Two notes:
+
+- Browsers only allow microphone access on **HTTPS or localhost**. On the server machine, `http://localhost:8765` works as-is. From other devices over Tailscale, run `tailscale serve --bg 8765` on the server once — Tailscale gives it a private `https://…ts.net` address with a valid certificate, and the mic works from any device including phones.
+- Transcription runs on CPU by default (`stt.device` in `server/config.yaml`); the `small` model is fast enough on a modern CPU. Set `device: "cuda"` to use an NVIDIA GPU (requires the CUDA libraries described in the faster-whisper README).
 
 ## Usage
 
@@ -98,7 +110,15 @@ Type a request and press Enter. With confirmation mode on (the default), the pop
 - **edit the line, then Enter** — save your refined version (logged as a `corrected` event: the best training data)
 - **Esc** — cancel (logged as `rejected`, also training data)
 
-Unanswered confirmations auto-confirm after 2 minutes, so nothing gets lost. Reminders arrive as toast notifications on every client you're logged into (polled every 15 s).
+Unanswered confirmations auto-confirm after 2 minutes, so nothing gets lost.
+
+### Reminders & nudges
+
+The server watches the clock: when a task's due time arrives (or your configured lead time before it), a reminder lands as a toast on every machine running your tray client, within ~45 seconds (30 s server check + 15 s client poll). Unanswered reminders repeat (default: every 15 min, 3 times), then the task just shows as **overdue** in lists. Tasks *without* a due date get an occasional "still open" nudge with a growing interval (3 h → 6 h → 12 h …) so they never rot silently. Nothing fires outside your notification window (default 08:00–21:00) — reminders that come due at night wait for morning.
+
+All of this is configurable per user in the web UI's **Settings** tab: notification window, lead time before due, repeat interval and count, and nudges on/off.
+
+Delivery works per device: each tray client and each open browser tab reads the notification stream with its own cursor, so **every device gets every reminder** — Windows toasts from the tray client, browser notifications from the web page (it asks for permission once; if declined, reminders appear as in-page pop-ups instead).
 
 ### Multiple users
 
@@ -118,7 +138,7 @@ SELECT details FROM events WHERE event_type IN ('corrected', 'rejected');
 pytest
 ```
 
-`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output. It needs Ollama running; otherwise the tests skip.
+`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output (needs Ollama running; otherwise it skips). `tests/test_api.py` exercises the whole HTTP API with fakes and runs anywhere, no services needed.
 
 ## Project layout
 
@@ -149,11 +169,23 @@ docker-compose.yml PostgreSQL 16
 
 ## Roadmap
 
-- **Done:** typed pipeline, confirmation gate with edit-and-confirm, client-server split, multi-user, web UI (tasks, training review, user admin)
-- **Phase 2:** push-to-talk voice input (recording client-side, transcription server-side on the GPU)
-- **Phase 3:** follow-up loop — due reminders, nudges, quiet hours, spoken replies
-- **Phase 4:** fuzzy matching upgrades, tray polish, run at startup
+- **Done:** typed pipeline, confirmation gate with edit-and-confirm, client-server split, multi-user, web UI (tasks, filters, training review, per-user settings, user admin), voice input in the web UI (browser recording + server-side Whisper), follow-up loop (due reminders with repeats, nudges with backoff, per-user quiet hours), startup scripts
+- **Done (cont.):** push-to-talk in the tray client (hold Ctrl+Space, speak, release)
+- **Next:** spoken replies (TTS)
+- **Later:** fuzzy matching upgrades (pg_trgm), recurring tasks
 - **Ideas:** Telegram bot, Obsidian sync, recurring tasks, phone-friendly web polish
+
+## Run at Windows startup
+
+`scripts/` contains launchers:
+
+- `start_server.bat` — starts the server in a visible console
+- `start_server_hidden.vbs` — same, but with no window (logs go to `server/logs/server.log`)
+- `stop_server.bat` — stops the server, hidden or not (kills only the process on the server port)
+- `restart_server.bat` — stop + start hidden again (handy after `git pull`)
+- `start_client.bat` — starts the tray client
+
+To auto-start the server at login: press **Win+R**, type `shell:startup`, Enter — then right-drag `scripts\start_server_hidden.vbs` into that folder and choose "Create shortcuts here". Also enable Docker Desktop's own "Start when you sign in" setting (it hosts the database); Ollama starts with Windows by default. The same trick with `start_client.bat` auto-starts the tray client on any machine.
 
 ## Troubleshooting
 

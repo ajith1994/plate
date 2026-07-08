@@ -18,6 +18,7 @@ import scheduler as scheduler_module
 from brain import Brain
 from db import Database
 from messages import Messages
+from stt import STT
 
 LOG_FILE = Path(__file__).parent / "logs" / "server.log"
 
@@ -49,8 +50,16 @@ def main() -> None:
     if not db.list_users():
         log.warning("No users exist yet — create one with: python create_user.py <name>")
 
+    stt = STT(cfg)
+    if stt.available():
+        log.info("Speech-to-text ready (model %r on %s; loads on first use)",
+                 stt.model_size, stt.device)
+    else:
+        log.warning("faster-whisper not installed — voice input disabled. "
+                    "Enable with: pip install faster-whisper")
+
     # Wire the shared services into the API module.
-    api.db, api.brain, api.config, api.messages = db, brain, cfg, messages
+    api.db, api.brain, api.config, api.messages, api.stt = db, brain, cfg, messages, stt
 
     sched = scheduler_module.start(db, cfg, messages)
 
