@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Minimal P monogram; the dot is a task waiting to be done. -->
+  <rect width="128" height="128" rx="28" fill="#89b4fa"/>
+  <path d="M44 100 L44 30 L72 30 a22 22 0 0 1 0 44 L44 74"
+        fill="none" stroke="#11111b" stroke-width="13"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="88" cy="98" r="10" fill="#11111b"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Plate as a speech bubble: the voice-first identity. -->
+  <rect width="128" height="128" rx="28" fill="#1e1e2e"/>
+  <circle cx="64" cy="58" r="40" fill="#89b4fa"/>
+  <path d="M44 90 L38 108 L60 94 Z" fill="#89b4fa"/>
+  <circle cx="46" cy="58" r="6.5" fill="#1e1e2e"/>
+  <circle cx="64" cy="58" r="6.5" fill="#1e1e2e"/>
+  <circle cx="82" cy="58" r="6.5" fill="#1e1e2e"/>
+</svg>

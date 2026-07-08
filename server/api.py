@@ -208,6 +208,11 @@ def index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/favicon.svg")
+def favicon():
+    return FileResponse(STATIC_DIR / "favicon.svg")
+
+
 @app.get("/api/me")
 def me(authorization: str | None = Header(None)):
     user = _user(authorization)

@@ -42,10 +42,28 @@ def setup_logging() -> None:
     )
 
 
+def _plate_image(size: int = 64) -> Image.Image:
+    """The Plate icon (ceramic plate + done-check), drawn in code so the
+    client has no image file to ship. Mirrors assets/icon.svg."""
+    s = size / 128  # the SVG is designed on a 128x128 grid
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, size - 1, size - 1), radius=int(28 * s),
+                        fill=(30, 30, 46, 255))
+    d.ellipse((16 * s, 16 * s, 112 * s, 112 * s),
+              fill=(227, 231, 241, 255), outline=(170, 179, 201, 255),
+              width=max(1, int(2 * s)))
+    d.ellipse((31 * s, 31 * s, 97 * s, 97 * s),
+              fill=(205, 212, 228, 255), outline=(183, 192, 212, 255),
+              width=max(1, int(2.5 * s)))
+    d.line([(49 * s, 66 * s), (60 * s, 77 * s), (81 * s, 53 * s)],
+           fill=(47, 162, 92, 255), width=max(2, int(10.5 * s)),
+           joint="curve")
+    return img
+
+
 def make_tray_icon(post, popup: TextPopup, on_quit) -> pystray.Icon:
-    # Simple blue dot drawn in code — no image file to ship.
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    ImageDraw.Draw(img).ellipse((8, 8, 56, 56), fill=(137, 180, 250, 255))
+    img = _plate_image()
     menu = pystray.Menu(
         pystray.MenuItem("Open Plate", lambda icon, item: post(popup.show),
                          default=True),

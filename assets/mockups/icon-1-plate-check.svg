@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Plate seen from above, with a bold "done" check. -->
+  <rect width="128" height="128" rx="28" fill="#1e1e2e"/>
+  <circle cx="64" cy="64" r="44" fill="none" stroke="#89b4fa" stroke-width="7"/>
+  <circle cx="64" cy="64" r="30" fill="none" stroke="#45475a" stroke-width="4"/>
+  <path d="M48 65 L60 77 L82 52" fill="none" stroke="#a6e3a1"
+        stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
