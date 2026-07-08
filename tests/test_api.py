@@ -352,6 +352,19 @@ def test_nudges_backoff_and_toggle():
     assert db.tasks[tid]["nudge_count"] == 1
 
 
+def test_learn_guard_against_unspoken_entities():
+    from brain import introduces_new_entities
+    # User replaced "the client" with a name never spoken -> must NOT learn.
+    assert introduces_new_entities("call the client at 2", "Call Riccardo")
+    # All corrected words were actually spoken -> safe to learn.
+    assert not introduces_new_entities(
+        "I have to apply for at least 5 jobs by the end of today",
+        "Apply for at least 5 jobs")
+    # Case and small words don't trip the guard.
+    assert not introduces_new_entities("remind me to call Alex at 2", "Call Alex")
+    assert not introduces_new_entities("buy milk", None)
+
+
 def test_generalize_due():
     from brain import generalize_due
     tz = timezone.utc

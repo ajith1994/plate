@@ -37,6 +37,33 @@ EXAMPLES_FILE = Path(__file__).parent / "examples.yaml"
 # REPLACE it instead of piling up near-duplicates.
 DEDUPE_DISTANCE = 0.12
 
+# Small words ignored when checking whether an edit introduced new entities.
+_STOPWORDS = {"the", "a", "an", "to", "for", "at", "on", "in", "with", "and",
+              "or", "of", "my", "me", "is", "it", "this", "that", "by"}
+
+
+def introduces_new_entities(input_text: str, title: str | None) -> bool:
+    """True when the corrected title contains significant words the user
+    never actually said — the fingerprint of instance-specific knowledge.
+
+    Example: spoken "call the client at 2", corrected to "Call Riccardo".
+    "Riccardo" appears nowhere in the input: the user injected outside
+    knowledge (WHICH client), not a parsing fix. Learning it as an example
+    would make the model call every future client Riccardo — so we skip it.
+
+    Corrections that only restore or rearrange spoken words ("apply for at
+    least 5 jobs" when those words were said) still learn normally. The guard
+    errs on the safe side: an edit adding a never-spoken word is skipped even
+    if it was harmless.
+    """
+    if not title:
+        return False
+    input_words = set(re.findall(r"\w+", input_text.lower()))
+    title_words = set(re.findall(r"\w+", title.lower()))
+    novel = {w for w in title_words - input_words
+             if len(w) >= 3 and w not in _STOPWORDS and not w.isdigit()}
+    return bool(novel)
+
 # Closed enum: the model physically cannot output an intent outside this list.
 SCHEMA = {
     "type": "object",
@@ -212,6 +239,12 @@ class Brain:
         this sentence already exists for this user, replace it instead of
         accumulating conflicting examples."""
         if not self._retrieval_ok or self.db is None:
+            return
+        # Guard: edits that inject facts the user never spoke (names, places)
+        # are instance-specific, not reusable patterns — don't memorize them.
+        if introduces_new_entities(input_text, output.get("title")):
+            log.info("learn: skipped %r -> %r (title introduces unspoken words)",
+                     input_text, output.get("title"))
             return
         try:
             embedding = self._embed(input_text)
