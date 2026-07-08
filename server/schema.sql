@@ -3,6 +3,11 @@
 -- NOTE: if you upgraded from the single-user version, reset the database
 -- (docker compose down -v && docker compose up -d) — columns changed.
 
+-- Vector similarity search (pgvector) — powers retrieval of the most
+-- relevant few-shot examples for each request. Requires the
+-- pgvector/pgvector:pg16 Docker image (see docker-compose.yml).
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS users (
     id          SERIAL PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE,
@@ -57,6 +62,18 @@ CREATE TABLE IF NOT EXISTS notifications (
 -- Reminder bookkeeping (added with the Phase 3 follow-up loop):
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS last_reminded_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reminded_count INT NOT NULL DEFAULT 0;
+
+-- The evolving example library: seeded from examples.yaml (user_id NULL =
+-- shared starters), grown automatically from users' corrections. The brain
+-- retrieves the k most similar entries per request instead of sending all.
+CREATE TABLE IF NOT EXISTS examples (
+    id          SERIAL PRIMARY KEY,
+    user_id     INT REFERENCES users(id),   -- NULL = shared starter example
+    input       TEXT NOT NULL,              -- what the user said
+    output      JSONB NOT NULL,             -- the correct parse (may use <TODAY>/<TZ> placeholders)
+    embedding   vector(768),                -- nomic-embed-text dimension
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON tasks (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_undelivered

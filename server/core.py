@@ -20,7 +20,7 @@ def handle_request(text: str, source: str, brain: Brain,
     if not text:
         return Result(message="", ok=False)
     log.info("request from %s (user %s): %r", source, ctx.user["name"], text)
-    parsed = brain.parse(text)
+    parsed = brain.parse(text, user_id=ctx.user["id"])
     # Internal bookkeeping travels inside parsed under _-prefixed keys.
     parsed["_raw"] = text
     parsed["_source"] = source

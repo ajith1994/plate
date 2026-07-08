@@ -135,8 +135,12 @@ class FakeBrain:
     def __init__(self):
         self.next = {"intent": "create_task", "title": "T", "due_at": None,
                      "confidence": "high"}
+        self.learned = []
 
-    def parse(self, text): return dict(self.next)
+    def parse(self, text, user_id=None): return dict(self.next)
+
+    def learn(self, input_text, output, user_id):
+        self.learned.append((input_text, output, user_id))
 
 
 class FakeSTT:
@@ -184,6 +188,12 @@ def test_pending_confirm_edit_and_isolation(client):
     task = api.db.tasks[1]
     assert task["status"] == "open" and task["title"] == "Apply for at least 5 jobs"
     assert any(e[1] == "corrected" for e in api.db.events)
+    # The correction was harvested into the example library (auto-learning).
+    assert len(api.brain.learned) == 1
+    text, output, uid = api.brain.learned[0]
+    assert text == "apply for jobs" and uid == 1
+    assert output["title"] == "Apply for at least 5 jobs"
+    assert output["due_at"].startswith("<TODAY>T18:00")  # generalized, not absolute
 
 
 def test_task_filters_and_overdue_flag(client):
@@ -340,6 +350,17 @@ def test_nudges_backoff_and_toggle():
     db.tasks[tid]["last_nudged_at"] = datetime.now(timezone.utc) - timedelta(days=2)
     scheduler.nudge_dateless(db, defaults, messages)
     assert db.tasks[tid]["nudge_count"] == 1
+
+
+def test_generalize_due():
+    from brain import generalize_due
+    tz = timezone.utc
+    now = datetime(2026, 7, 5, 10, 0, tzinfo=tz)
+    assert generalize_due(None, tz, now) is None
+    assert generalize_due("2026-07-05T18:00:00+00:00", tz, now) == "<TODAY>T18:00:00<TZ>"
+    assert generalize_due("2026-07-06T09:30:00+00:00", tz, now) == "<TOMORROW>T09:30:00<TZ>"
+    # further out stays absolute
+    assert generalize_due("2026-08-01T09:00:00+00:00", tz, now) == "2026-08-01T09:00:00+00:00"
 
 
 def test_notify_window_helper():

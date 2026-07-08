@@ -2,7 +2,10 @@
 # Data survives restarts in the named volume "assistant_pgdata".
 services:
   db:
-    image: postgres:16
+    # PostgreSQL 16 + the pgvector extension (vector similarity search,
+    # used for retrieving the most relevant few-shot examples per request).
+    # Drop-in compatible with the plain postgres:16 data volume.
+    image: pgvector/pgvector:pg16
     container_name: assistant-db
     restart: unless-stopped
     environment:

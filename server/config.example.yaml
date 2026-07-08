@@ -9,6 +9,8 @@ server:
 llm:
   model: "qwen3:8b"                 # any instruct model pulled into Ollama
   ollama_url: "http://localhost:11434"
+  embed_model: "nomic-embed-text"   # for example retrieval: ollama pull nomic-embed-text
+  examples_k: 6                     # how many similar examples to send per request
 
 stt:                                # speech-to-text (voice input)
   model_size: "small"               # faster-whisper size; try "medium" if accuracy lacks

@@ -319,3 +319,55 @@ class Database:
                WHERE user_id = %s AND id > %s ORDER BY id LIMIT %s""",
             (user_id, after_id, limit), fetch="all",
         )
+
+    # ---------- example library (retrieval-based few-shot learning) ----------
+    # Embeddings are stored as pgvector vectors; similarity uses the cosine
+    # distance operator <=> (0 = identical meaning, larger = less similar).
+
+    @staticmethod
+    def _vec(embedding: list[float]) -> str:
+        """Serialize an embedding into pgvector's literal format."""
+        return "[" + ",".join(f"{x:.7f}" for x in embedding) + "]"
+
+    def count_examples(self) -> int:
+        return self._run("SELECT count(*) AS n FROM examples", fetch="one")["n"]
+
+    def add_example(self, user_id: int | None, input_text: str,
+                    output: dict, embedding: list[float]) -> int:
+        row = self._run(
+            """INSERT INTO examples (user_id, input, output, embedding)
+               VALUES (%s, %s, %s, %s::vector) RETURNING id""",
+            (user_id, input_text, Json(output), self._vec(embedding)),
+            fetch="one",
+        )
+        return row["id"]
+
+    def update_example(self, example_id: int, input_text: str,
+                       output: dict, embedding: list[float]) -> None:
+        self._run(
+            """UPDATE examples SET input = %s, output = %s,
+                   embedding = %s::vector, created_at = now() WHERE id = %s""",
+            (input_text, Json(output), self._vec(embedding), example_id),
+        )
+
+    def nearest_own_example(self, user_id: int,
+                            embedding: list[float]) -> dict | None:
+        """The user's own most similar example, with its distance — used for
+        newest-wins deduplication when saving a correction."""
+        return self._run(
+            """SELECT id, input, embedding <=> %s::vector AS distance
+               FROM examples WHERE user_id = %s AND embedding IS NOT NULL
+               ORDER BY distance LIMIT 1""",
+            (self._vec(embedding), user_id), fetch="one",
+        )
+
+    def similar_examples(self, user_id: int | None, embedding: list[float],
+                         k: int = 6) -> list[dict]:
+        """The k most relevant examples for this request: the user's own
+        corrections plus the shared starters (user_id IS NULL)."""
+        return self._run(
+            """SELECT input, output FROM examples
+               WHERE (user_id IS NULL OR user_id = %s) AND embedding IS NOT NULL
+               ORDER BY embedding <=> %s::vector LIMIT %s""",
+            (user_id, self._vec(embedding), k), fetch="all",
+        )

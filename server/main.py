@@ -44,8 +44,9 @@ def main() -> None:
     db = Database(cfg)
     db.apply_schema()          # also fails fast if Postgres is unreachable
     messages = Messages(cfg)
-    brain = Brain(cfg)
+    brain = Brain(cfg, db=db)  # db enables retrieval-based examples (pgvector)
     brain.check()              # fails fast if Ollama/model is missing
+    brain.seed_examples()      # first run: import examples.yaml as starters
 
     if not db.list_users():
         log.warning("No users exist yet — create one with: python create_user.py <name>")

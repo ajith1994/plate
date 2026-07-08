@@ -124,9 +124,17 @@ Delivery works per device: each tray client and each open browser tab reads the 
 
 Run `python create_user.py <name>` on the server once per person. Each user sees only their own tasks. Tokens work like passwords — anyone holding one can act as that user.
 
-### Teaching it your phrasing
+### Teaching it your phrasing (the learning loop)
 
-`server/examples.yaml` is both the model's teaching material and the test suite. When the assistant misparses something, add the sentence with the correct JSON to that file. Corrections you make in the popup are stored in the database:
+The model never changes — its "learning" is an evolving example library shown to it with every request (in-context learning):
+
+- `server/examples.yaml` holds the starter examples and doubles as the regression test suite. On first run they're imported into the database as shared examples.
+- **Every time you edit a confirmation, the correction is harvested automatically** into your personal example library — dates generalized (`<TODAY>T18:00:00<TZ>`) so examples never go stale, and near-duplicate corrections replace the older version (newest wins) instead of piling up.
+- Per request, the brain embeds your sentence (a local embedding model turns it into a "meaning fingerprint") and retrieves only the **k most similar** examples via pgvector — so the library can grow forever while prompts stay small, fast, and reliable.
+
+This needs the embedding model (`ollama pull nomic-embed-text`) and the pgvector database image (already in docker-compose.yml). Without them, the brain quietly falls back to sending all of `examples.yaml`, exactly like before. Tune `llm.examples_k` in the server config.
+
+Rejected parses remain queryable for manual review (also visible in the web UI's Training review tab):
 
 ```sql
 SELECT details FROM events WHERE event_type IN ('corrected', 'rejected');

@@ -134,6 +134,17 @@ def confirm_pending(pid: str, body: ConfirmIn,
             _pending[pid] = entry  # put it back so the client can retry
             raise HTTPException(400, str(e))
         result = pending.confirm_edited(title, due_at)
+        # A correction is training gold: harvest it into the example library
+        # (dates generalized so the example never goes stale).
+        raw = pending.parsed.get("_raw")
+        if result.ok and raw and hasattr(brain, "learn"):
+            from brain import generalize_due
+            brain.learn(raw, {
+                "intent": pending.parsed.get("intent"),
+                "title": title,
+                "due_at": generalize_due(due_at, ZoneInfo(config["timezone"])),
+                "confidence": "high",
+            }, user["id"])
     else:
         result = pending.confirm()
     return {"kind": "result", "message": result.message, "ok": result.ok}

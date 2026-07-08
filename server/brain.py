@@ -3,9 +3,20 @@
 Ollama's "structured outputs" feature constrains generation to the JSON schema
 below, so the reply is always valid JSON — no parsing failures possible.
 
-Few-shot examples (input sentence -> expected JSON) load from examples.yaml.
-That file is the personalization layer: every misparse you correct becomes a
-new example, and tests/test_brain.py replays them all as a regression test.
+Few-shot examples teach the model your phrasing. Two modes:
+
+- RETRIEVAL (Stage 2, default when the database has pgvector): every example
+  — the starters from examples.yaml plus corrections harvested automatically
+  when you edit a confirmation — lives in the `examples` table with an
+  embedding (a numeric "meaning fingerprint" from a local embedding model).
+  Each request retrieves only the k most similar examples, so the library can
+  grow forever while prompts stay small, fast, and hallucination-resistant.
+  Saving a correction replaces the nearest near-duplicate (newest wins), so
+  the library stays clean.
+
+- FALLBACK: if the embedding model or the examples table is unavailable, all
+  of examples.yaml is sent, exactly like Stage 1. tests/test_brain.py always
+  runs in this mode, keeping the yaml file as the regression suite.
 """
 
 import json
@@ -21,6 +32,10 @@ from ollama import Client
 log = logging.getLogger(__name__)
 
 EXAMPLES_FILE = Path(__file__).parent / "examples.yaml"
+
+# Corrections closer than this (cosine distance) to an existing example
+# REPLACE it instead of piling up near-duplicates.
+DEDUPE_DISTANCE = 0.12
 
 # Closed enum: the model physically cannot output an intent outside this list.
 SCHEMA = {
@@ -88,18 +103,50 @@ def resolve_placeholders(text: str, tz: ZoneInfo) -> str:
             .replace("<TZ>", offset))
 
 
+def generalize_due(due_iso: str | None, tz: ZoneInfo,
+                   now: datetime | None = None) -> str | None:
+    """The inverse of resolve_placeholders, used when SAVING a correction:
+    turn an absolute time back into placeholders relative to when the
+    correction was made, so the stored example never goes stale.
+
+    "2026-07-05T18:00:00+02:00" corrected today -> "<TOMORROW>T18:00:00<TZ>".
+    Dates further out stay absolute (rare, and honest).
+    """
+    if not due_iso:
+        return None
+    dt = datetime.fromisoformat(due_iso)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    dt = dt.astimezone(tz)
+    now = now or datetime.now(tz)
+    delta_days = (dt.date() - now.date()).days
+    if delta_days == 0:
+        return f"<TODAY>T{dt:%H:%M:%S}<TZ>"
+    if delta_days == 1:
+        return f"<TOMORROW>T{dt:%H:%M:%S}<TZ>"
+    return dt.isoformat()
+
+
 class Brain:
-    def __init__(self, cfg: dict, examples_path: Path = EXAMPLES_FILE):
-        self._url = cfg["llm"]["ollama_url"]
+    def __init__(self, cfg: dict, examples_path: Path = EXAMPLES_FILE, db=None):
+        llm = cfg["llm"]
+        self._url = llm["ollama_url"]
         self.client = Client(host=self._url)
-        self.model = cfg["llm"]["model"]
+        self.model = llm["model"]
+        self.embed_model = llm.get("embed_model", "nomic-embed-text")
+        self.examples_k = int(llm.get("examples_k", 6))
         self.tz = ZoneInfo(cfg["timezone"])
+        self.db = db                     # None (e.g. in tests) = yaml fallback
+        self._retrieval_ok = db is not None
         with open(examples_path, encoding="utf-8") as f:
             self.examples = yaml.safe_load(f) or []
 
+    # ---------- startup ----------
+
     def check(self) -> None:
         """Fail fast at startup with a clear message if Ollama is down or the
-        configured model isn't installed."""
+        chat model isn't installed. A missing EMBEDDING model only warns —
+        the brain then falls back to sending all of examples.yaml."""
         try:
             installed = [m.model for m in self.client.list().models]
         except Exception as e:
@@ -114,8 +161,74 @@ class Brain:
                 f"Either download it:            ollama pull {self.model}\n"
                 "or set llm.model in server/config.yaml to one of the installed models.\n"
             )
+        if self.embed_model not in installed and \
+                f"{self.embed_model}:latest" not in installed:
+            self._retrieval_ok = False
+            log.warning(
+                "Embedding model %r not installed — example retrieval disabled, "
+                "falling back to all of examples.yaml. Enable with: ollama pull %s",
+                self.embed_model, self.embed_model)
 
-    def _messages(self, text: str) -> list[dict]:
+    def seed_examples(self) -> None:
+        """First run only: import examples.yaml into the examples table as
+        shared starters, so retrieval has something to draw from."""
+        if not self._retrieval_ok or self.db is None:
+            return
+        try:
+            if self.db.count_examples() > 0:
+                return
+            for ex in self.examples:
+                self.db.add_example(None, ex["input"], ex["output"],
+                                    self._embed(ex["input"]))
+            log.info("Seeded %d shared examples from examples.yaml",
+                     len(self.examples))
+        except Exception:
+            self._retrieval_ok = False
+            log.exception("Seeding examples failed — falling back to yaml mode")
+
+    # ---------- embeddings & retrieval ----------
+
+    def _embed(self, text: str) -> list[float]:
+        response = self.client.embed(model=self.embed_model, input=text)
+        return list(response.embeddings[0])
+
+    def _relevant_examples(self, text: str, user_id: int | None) -> list[dict]:
+        """The k most similar examples for this request, or all of yaml if
+        retrieval is unavailable. Any failure degrades gracefully."""
+        if not self._retrieval_ok or self.db is None:
+            return self.examples
+        try:
+            rows = self.db.similar_examples(user_id, self._embed(text),
+                                            self.examples_k)
+            if rows:
+                return rows
+        except Exception:
+            log.exception("Example retrieval failed — using yaml fallback")
+        return self.examples
+
+    def learn(self, input_text: str, output: dict, user_id: int) -> None:
+        """Save a user's correction as a personal example (the automatic
+        harvest of the retirement loop). Newest wins: if a near-duplicate of
+        this sentence already exists for this user, replace it instead of
+        accumulating conflicting examples."""
+        if not self._retrieval_ok or self.db is None:
+            return
+        try:
+            embedding = self._embed(input_text)
+            nearest = self.db.nearest_own_example(user_id, embedding)
+            if nearest is not None and nearest["distance"] < DEDUPE_DISTANCE:
+                self.db.update_example(nearest["id"], input_text, output, embedding)
+                log.info("learn: replaced example %s (distance %.3f) with %r",
+                         nearest["id"], nearest["distance"], input_text)
+            else:
+                self.db.add_example(user_id, input_text, output, embedding)
+                log.info("learn: stored new example %r", input_text)
+        except Exception:
+            log.exception("Storing correction failed (non-fatal)")
+
+    # ---------- parsing ----------
+
+    def _messages(self, text: str, examples: list[dict]) -> list[dict]:
         now = datetime.now(self.tz)
         system = SYSTEM_PROMPT.format(
             now=now.strftime("%Y-%m-%d %H:%M"),
@@ -125,18 +238,19 @@ class Brain:
         messages = [{"role": "system", "content": system}]
         # Few-shot: each example becomes a fake user/assistant exchange the
         # model imitates. This is how the assistant learns your phrasing.
-        for ex in self.examples:
+        for ex in examples:
             expected = resolve_placeholders(json.dumps(ex["output"]), self.tz)
             messages.append({"role": "user", "content": ex["input"]})
             messages.append({"role": "assistant", "content": expected})
         messages.append({"role": "user", "content": text})
         return messages
 
-    def parse(self, text: str) -> dict:
+    def parse(self, text: str, user_id: int | None = None) -> dict:
         """Free text in, dict like {"intent": ..., "title": ..., ...} out."""
+        examples = self._relevant_examples(text, user_id)
         response = self.client.chat(
             model=self.model,
-            messages=self._messages(text),
+            messages=self._messages(text, examples),
             format=SCHEMA,                    # structured outputs: forces valid JSON
             options={"temperature": 0},       # deterministic parsing, no creativity
             keep_alive="30m",                 # keep model loaded so replies feel instant
@@ -145,5 +259,5 @@ class Brain:
         # Some models (e.g. Qwen 3) may emit a <think>...</think> block first.
         content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
         parsed = json.loads(content)
-        log.info("brain: %r -> %s", text, parsed)
+        log.info("brain: %r -> %s (examples: %d)", text, parsed, len(examples))
         return parsed
