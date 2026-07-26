@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 545" width="960" height="545"
+     font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif">
+  <!--
+    Plate — architecture diagram.
+    Grid discipline: three rows inside the server panel (pipeline / internals /
+    engines), fixed gutters, no diagonal edges. Engine links use a horizontal
+    "bus" so nothing crosses a box.
+  -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#89b4fa"/>
+    </marker>
+  </defs>
+
+  <!-- own background: readable on GitHub light AND dark themes -->
+  <rect width="960" height="545" rx="16" fill="#1e1e2e"/>
+
+  <!-- ============ header ============ -->
+  <g transform="translate(26,18) scale(0.28)">
+    <circle cx="64" cy="64" r="48" fill="#e3e7f1" stroke="#aab3c9" stroke-width="2"/>
+    <circle cx="64" cy="64" r="33" fill="#cdd4e4"/>
+    <path d="M49 66 L60 77 L81 53" fill="none" stroke="#2fa25c"
+          stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="72" y="45" fill="#cdd6f4" font-size="20" font-weight="600">Plate — architecture</text>
+  <text x="934" y="45" fill="#9399b2" font-size="12" text-anchor="end">everything local · no cloud AI</text>
+
+  <!-- ============ clients column ============ -->
+  <text x="115" y="98" fill="#9399b2" font-size="11.5" text-anchor="middle" letter-spacing="0.5">CLIENTS (any device)</text>
+
+  <rect x="30" y="110" width="170" height="60" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="115" y="134" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">Tray app (Windows)</text>
+  <text x="115" y="152" fill="#9399b2" font-size="10.5" text-anchor="middle">hotkey · push-to-talk · toasts</text>
+
+  <rect x="30" y="184" width="170" height="60" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="115" y="208" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">Web UI (browser)</text>
+  <text x="115" y="226" fill="#9399b2" font-size="10.5" text-anchor="middle">tasks · calendar · voice</text>
+
+  <rect x="30" y="258" width="170" height="60" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="115" y="282" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">Phone (browser)</text>
+  <text x="115" y="300" fill="#9399b2" font-size="10.5" text-anchor="middle">same page, no install</text>
+
+  <text x="115" y="344" fill="#89b4fa" font-size="11" text-anchor="middle">HTTPS + token</text>
+  <text x="115" y="360" fill="#9399b2" font-size="10" text-anchor="middle">over Tailscale (private network)</text>
+
+  <!-- client → server (all land on the panel edge, no overlap) -->
+  <line x1="200" y1="140" x2="262" y2="180" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="200" y1="214" x2="262" y2="200" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="200" y1="288" x2="262" y2="220" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ============ server panel ============ -->
+  <rect x="270" y="88" width="665" height="418" rx="14" fill="#27273a" stroke="#45475a"/>
+  <text x="602" y="112" fill="#9399b2" font-size="11.5" text-anchor="middle" letter-spacing="0.5">SERVER (one machine — owns the models and the data)</text>
+
+  <!-- row A: request pipeline -->
+  <text x="292" y="142" fill="#6c7086" font-size="10.5">request pipeline</text>
+
+  <rect x="292" y="152" width="120" height="70" rx="10" fill="#313244" stroke="#89b4fa"/>
+  <text x="352" y="180" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">api.py</text>
+  <text x="352" y="199" fill="#9399b2" font-size="10.5" text-anchor="middle">FastAPI</text>
+  <text x="352" y="213" fill="#9399b2" font-size="10.5" text-anchor="middle">token auth</text>
+
+  <line x1="412" y1="187" x2="440" y2="187" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="442" y="152" width="130" height="70" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="507" y="180" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">brain.py</text>
+  <text x="507" y="199" fill="#9399b2" font-size="10.5" text-anchor="middle">LLM → intent JSON</text>
+  <text x="507" y="213" fill="#9399b2" font-size="10.5" text-anchor="middle">+ example retrieval</text>
+
+  <line x1="572" y1="187" x2="600" y2="187" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="602" y="152" width="100" height="70" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="652" y="180" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">confirm</text>
+  <text x="652" y="199" fill="#9399b2" font-size="10.5" text-anchor="middle">gate · edit</text>
+  <text x="652" y="213" fill="#9399b2" font-size="10.5" text-anchor="middle">· cancel</text>
+
+  <line x1="702" y1="187" x2="730" y2="187" stroke="#89b4fa" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="732" y="152" width="180" height="70" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="822" y="180" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">handlers/</text>
+  <text x="822" y="199" fill="#9399b2" font-size="10.5" text-anchor="middle">one function per intent</text>
+  <text x="822" y="213" fill="#9399b2" font-size="10.5" text-anchor="middle">reminders · tasks · queries</text>
+
+  <!-- row B: background + shared services -->
+  <text x="292" y="252" fill="#6c7086" font-size="10.5">always running / shared</text>
+
+  <rect x="292" y="262" width="280" height="66" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="432" y="288" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">scheduler.py</text>
+  <text x="432" y="307" fill="#9399b2" font-size="10.5" text-anchor="middle">due reminders · nudges · quiet hours → outbox</text>
+
+  <rect x="602" y="262" width="310" height="66" rx="10" fill="#313244" stroke="#45475a"/>
+  <text x="757" y="288" fill="#cdd6f4" font-size="13" text-anchor="middle" font-weight="600">shared services</text>
+  <text x="757" y="307" fill="#9399b2" font-size="10.5" text-anchor="middle">db.py (all SQL) · messages.py (all user-facing text)</text>
+
+  <!-- bus: server internals → local engines (orthogonal, crosses nothing) -->
+  <line x1="432" y1="328" x2="432" y2="356" stroke="#585b70" stroke-width="2"/>
+  <line x1="757" y1="328" x2="757" y2="356" stroke="#585b70" stroke-width="2"/>
+  <line x1="392" y1="356" x2="822" y2="356" stroke="#585b70" stroke-width="2"/>
+  <line x1="392" y1="356" x2="392" y2="386" stroke="#a6e3a1" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="612" y1="356" x2="612" y2="386" stroke="#f9e2af" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="822" y1="356" x2="822" y2="386" stroke="#cba6f7" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- row C: local engines -->
+  <rect x="292" y="388" width="200" height="88" rx="10" fill="#2a3440" stroke="#a6e3a1"/>
+  <text x="392" y="414" fill="#a6e3a1" font-size="13" text-anchor="middle" font-weight="600">PostgreSQL + pgvector</text>
+  <text x="392" y="435" fill="#9399b2" font-size="10.5" text-anchor="middle">tasks · events · users</text>
+  <text x="392" y="452" fill="#9399b2" font-size="10.5" text-anchor="middle">notifications outbox</text>
+  <text x="392" y="469" fill="#9399b2" font-size="10.5" text-anchor="middle">example library (learning)</text>
+
+  <rect x="522" y="388" width="180" height="88" rx="10" fill="#3a3140" stroke="#f9e2af"/>
+  <text x="612" y="414" fill="#f9e2af" font-size="13" text-anchor="middle" font-weight="600">Ollama</text>
+  <text x="612" y="435" fill="#9399b2" font-size="10.5" text-anchor="middle">chat model</text>
+  <text x="612" y="452" fill="#9399b2" font-size="10.5" text-anchor="middle">(intent parsing)</text>
+  <text x="612" y="469" fill="#9399b2" font-size="10.5" text-anchor="middle">embeddings (retrieval)</text>
+
+  <rect x="732" y="388" width="180" height="88" rx="10" fill="#33313f" stroke="#cba6f7"/>
+  <text x="822" y="414" fill="#cba6f7" font-size="13" text-anchor="middle" font-weight="600">faster-whisper</text>
+  <text x="822" y="435" fill="#9399b2" font-size="10.5" text-anchor="middle">speech → text</text>
+  <text x="822" y="452" fill="#9399b2" font-size="10.5" text-anchor="middle">local transcription</text>
+  <text x="822" y="469" fill="#9399b2" font-size="10.5" text-anchor="middle">(no audio leaves the box)</text>
+
+  <text x="602" y="496" fill="#6c7086" font-size="10.5" text-anchor="middle">local engines — nothing here talks to the internet</text>
+</svg>

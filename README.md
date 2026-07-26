@@ -12,16 +12,9 @@ One **server** (your main machine) runs the language model via [Ollama](https://
 
 ## How it works
 
-```
-CLIENT (any machine)                      SERVER (one machine)
-┌──────────────────────┐   HTTP + token   ┌─────────────────────────────────┐
-│ tray icon · hotkey   │ ───────────────▶ │ api.py (FastAPI)                │
-│ popup (text_input)   │                  │   └▶ brain.py    — LLM → JSON   │
-│ toasts (notify)      │ ◀─────────────── │   └▶ confirm.py  — confirmation │
-│ notification polling │    responses     │   └▶ dispatcher  — → handlers/  │
-└──────────────────────┘                  │ db.py (PostgreSQL) · scheduler  │
-                                          └─────────────────────────────────┘
-```
+<img src="assets/architecture.svg" alt="Plate architecture: tray app, web UI and phone browser talk over HTTPS with tokens (Tailscale) to one server running the FastAPI API, the LLM parsing pipeline (brain, confirmation gate, handlers), a reminder scheduler, PostgreSQL with pgvector for the learning example library, Ollama for chat and embedding models, and faster-whisper for local transcription." width="860">
+
+Data flows one direction: an input surface hands over plain text (or audio), the brain turns it into structured intent JSON, the confirmation gate optionally checks with you, one handler per intent does the work — through shared database and messaging modules only.
 
 Adding a capability = one handler function + one line in the handler table + a few examples in `examples.yaml`. Handlers never write SQL or compose notifications themselves — they go through `ctx.db` and `ctx.notify`.
 
@@ -78,15 +71,16 @@ python -m pip install -r requirements-client.txt
    python main.py
    ```
 
-A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the typed popup — or **hold Ctrl+Space and speak**: release the key, the recording is transcribed on the server, and the heard text appears in the popup for review. Enter sends it through the normal confirmation flow.
+A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the typed popup — or **hold Ctrl+Space and speak**: a live waveform shows it's hearing you, and on release the recording is transcribed on the server and the heard text appears in the popup for review. Enter sends it through the normal confirmation flow.
 
 (Windows: allow microphone access for desktop apps under Settings → Privacy & security → Microphone.)
 
 ## Web UI (no install needed)
 
-The server also serves a browser interface at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. It offers:
+The server also serves a browser interface (left-rail navigation with live counts; collapses to a top bar on phones) at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. It offers:
 
-- **Tasks** — view today / all open / overdue / done / dismissed / everything, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / **Edit** / Dismiss buttons (Edit uses the same `Title @ YYYY-MM-DD HH:MM` line as confirmations; editing resets the reminder cycle for the new time)
+- **Tasks** — view today / all open / overdue / done / dismissed / everything, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / **Edit** / Dismiss buttons (Edit uses the same `Title @ YYYY-MM-DD HH:MM` line as confirmations; editing resets the reminder cycle for the new time). Each task has a **color-coded priority** (high/medium/low, default medium — shown as a card edge and a dot on the calendar). Click a task's header to expand it: a **subtask checklist** (add by typing or dictation, tick items off, with a progress counter by the title and a "mark task done?" prompt when all are checked) and an **expandable notes area** you can type into or **dictate** with a mic button. All transcription is local.
+- **Calendar** — Outlook-style **week view** (hour grid with status-colored blocks, a "now" line, dateless tasks as an all-day strip, and a mini month navigator with busy-day dots) plus a classic **month view**, with a Week/Month switcher. Click any empty slot to add a task at exactly that time — no LLM involved, instant. Colors: blue open, red overdue, yellow snoozed, green done, struck-through dismissed.
 - **Settings** — your personal reminder behavior (notification window, lead time, repeats, nudges)
 - **Training review** — every rejected or corrected parse with a ready-to-paste `examples.yaml` suggestion
 - **Users** (admins only) — create users and issue tokens from the browser
@@ -95,7 +89,7 @@ The first user created with `create_user.py` is automatically an admin.
 
 ### Voice input
 
-Click the 🎤 button, speak, click again to stop. The browser records and uploads the audio; the server transcribes it locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (nothing leaves your machines) and drops the text into the request box for review before sending.
+Click the 🎤 button, speak, click again to stop. A live waveform reflects your voice's loudness while recording, so you can see the assistant is listening. The browser records and uploads the audio; the server transcribes it locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (nothing leaves your machines) and drops the text into the request box for review before sending.
 
 Two notes:
 

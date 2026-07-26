@@ -108,8 +108,11 @@ Time conventions (all times in the current timezone, as ISO 8601 with offset):
 
 Rules:
 - Always output every field; set fields that don't apply to null.
+- Short imperative commands are things to DO, even without "remind me":
+  "Call Alex" / "Delete the old backups" / "email the report" -> create_task
+  (or create_reminder when a time is given). Do not answer unknown for these.
 - Titles are short imperative phrases ("Call Alex"), not full sentences.
-- Never force a garbled sentence into a real intent — use unknown with a question.
+- Only use unknown when the text is truly garbled or meaningless — not merely terse.
 - confidence: high = obvious, medium = plausible guess, low = shaky.
 """
 
@@ -197,18 +200,23 @@ class Brain:
                 self.embed_model, self.embed_model)
 
     def seed_examples(self) -> None:
-        """First run only: import examples.yaml into the examples table as
-        shared starters, so retrieval has something to draw from."""
+        """Import examples.yaml entries into the examples table as shared
+        starters. Runs at every startup but only inserts entries whose input
+        isn't already there — so adding to the yaml file takes effect on the
+        next restart (users' own harvested examples are never touched)."""
         if not self._retrieval_ok or self.db is None:
             return
         try:
-            if self.db.count_examples() > 0:
-                return
+            existing = self.db.shared_example_inputs()
+            added = 0
             for ex in self.examples:
+                if ex["input"] in existing:
+                    continue
                 self.db.add_example(None, ex["input"], ex["output"],
                                     self._embed(ex["input"]))
-            log.info("Seeded %d shared examples from examples.yaml",
-                     len(self.examples))
+                added += 1
+            if added:
+                log.info("Seeded %d new shared examples from examples.yaml", added)
         except Exception:
             self._retrieval_ok = False
             log.exception("Seeding examples failed — falling back to yaml mode")

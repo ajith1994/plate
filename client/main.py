@@ -82,15 +82,24 @@ def poll_notifications(client: ServerClient, notifier: Notifier,
     notifications are never replayed."""
     log = logging.getLogger("poll")
     cursor: int | None = None
+    warned = False
     while not stop.wait(seconds):
         try:
             data = client.poll_notifications(cursor)
-            if cursor is not None:
+            if cursor is None:
+                log.info("Notification stream connected (starting at id %s)",
+                         data["latest_id"])
+            else:
                 for n in data["notifications"]:
+                    log.info("Notification: %s — %s", n["title"], n["body"])
                     notifier.toast(n["title"], n["body"])
             cursor = data["latest_id"]
-        except Exception:
-            log.debug("Notification poll failed (server offline?)", exc_info=True)
+            warned = False
+        except Exception as e:
+            if not warned:  # warn once, not every 15 s
+                log.warning("Notification poll failing: %s — retrying quietly. "
+                            "(Server offline, or server/client versions mismatch?)", e)
+                warned = True
 
 
 def wire_push_to_talk(cfg: dict, post, popup: TextPopup,
@@ -111,7 +120,8 @@ def wire_push_to_talk(cfg: dict, post, popup: TextPopup,
             notifier.toast("Microphone error",
                            f"{e} — check Settings > Privacy > Microphone.")
             return
-        post(popup.show_recording)
+        # pass the level source so the popup can draw a live waveform
+        post(lambda: popup.show_recording(recorder.levels))
 
     def on_release(event):
         if not recorder.recording:

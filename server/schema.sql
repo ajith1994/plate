@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS notifications (
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS last_reminded_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reminded_count INT NOT NULL DEFAULT 0;
 
+-- Priority (low / medium / high; default medium). notes already exists above.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'medium';
+
+-- Subtask checklist: JSONB array of {text, done}.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS checklist JSONB NOT NULL DEFAULT '[]';
+
 -- The evolving example library: seeded from examples.yaml (user_id NULL =
 -- shared starters), grown automatically from users' corrections. The brain
 -- retrieves the k most similar entries per request instead of sending all.

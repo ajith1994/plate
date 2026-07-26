@@ -96,9 +96,13 @@ def clean(raw: dict) -> dict:
 
 def in_notify_window(now: datetime, settings: dict) -> bool:
     """Is `now` inside the user's allowed notification window?
-    Handles windows that cross midnight (e.g. 22:00 -> 07:00)."""
+    Handles windows that cross midnight (e.g. 22:00 -> 07:00).
+    Identical start and end (e.g. 00:00 -> 00:00) means "always allowed" —
+    that's what a user setting both to the same time invariably intends."""
     current = now.strftime("%H:%M")
     start, end = settings["notify_from"], settings["notify_until"]
-    if start <= end:
+    if start == end:
+        return True
+    if start < end:
         return start <= current < end
     return current >= start or current < end

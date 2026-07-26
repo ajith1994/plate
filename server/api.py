@@ -26,11 +26,16 @@ The module-level db/brain/config/messages/stt are wired by main.py at startup.
 """
 
 import logging
+import os
 import secrets
+import subprocess
+import sys
+import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -239,6 +244,9 @@ def list_tasks(filter: str = "today", authorization: str | None = Header(None)):
         "id": t["id"],
         "title": t["title"],
         "status": t["status"],
+        "priority": t.get("priority", "medium"),
+        "notes": t.get("notes") or "",
+        "checklist": t.get("checklist") or [],
         "due_at": t["due_at"].isoformat() if t["due_at"] else None,
         "due_label": messages.format_due(t["due_at"]),
         "overdue": bool(t["due_at"] and t["status"] in ("open", "snoozed")
@@ -250,8 +258,93 @@ def list_tasks(filter: str = "today", authorization: str | None = Header(None)):
     } for t in rows]}
 
 
+@app.get("/api/calendar")
+def calendar(year: int, month: int, authorization: str | None = Header(None)):
+    """A month of tasks (any status) keyed by day — feeds the calendar view."""
+    user = _user(authorization)
+    if not (1 <= month <= 12 and 2000 <= year <= 2100):
+        raise HTTPException(400, "year/month out of range")
+    tz = ZoneInfo(config["timezone"])
+    start = datetime(year, month, 1, tzinfo=tz)
+    end = datetime(year + 1, 1, 1, tzinfo=tz) if month == 12 \
+        else datetime(year, month + 1, 1, tzinfo=tz)
+    now = datetime.now(tz)
+    rows = db.tasks_between(user["id"], start, end)
+    return {"tasks": [{
+        "id": t["id"],
+        "title": t["title"],
+        "status": t["status"],
+        "priority": t.get("priority", "medium"),
+        "notes": t.get("notes") or "",
+        "checklist": t.get("checklist") or [],
+        "day": t["due_at"].astimezone(tz).day,
+        "time": t["due_at"].astimezone(tz).strftime("%H:%M"),
+        "due_label": messages.format_due(t["due_at"]),
+        "overdue": bool(t["status"] in ("open", "snoozed") and t["due_at"] < now),
+        "editable": to_editable(
+            {"title": t["title"], "due_at": t["due_at"].isoformat()}, tz),
+    } for t in rows]}
+
+
+@app.get("/api/week")
+def week(start: str, authorization: str | None = Header(None)):
+    """Seven days of tasks from `start` (YYYY-MM-DD, should be a Monday),
+    plus the user's dateless open tasks for the all-day strip."""
+    user = _user(authorization)
+    try:
+        day0 = date.fromisoformat(start)
+    except ValueError:
+        raise HTTPException(400, "start must be YYYY-MM-DD")
+    tz = ZoneInfo(config["timezone"])
+    start_dt = datetime(day0.year, day0.month, day0.day, tzinfo=tz)
+    end_dt = start_dt + timedelta(days=7)
+    now = datetime.now(tz)
+    rows = db.tasks_between(user["id"], start_dt, end_dt)
+    dateless = [t for t in db.list_tasks(user["id"], "all") if t["due_at"] is None]
+    return {
+        "tasks": [{
+            "id": t["id"],
+            "title": t["title"],
+            "status": t["status"],
+            "priority": t.get("priority", "medium"),
+            "notes": t.get("notes") or "",
+            "checklist": t.get("checklist") or [],
+            "date": t["due_at"].astimezone(tz).date().isoformat(),
+            "hour": t["due_at"].astimezone(tz).hour,
+            "minute": t["due_at"].astimezone(tz).minute,
+            "time": t["due_at"].astimezone(tz).strftime("%H:%M"),
+            "overdue": bool(t["status"] in ("open", "snoozed") and t["due_at"] < now),
+            "editable": to_editable(
+                {"title": t["title"], "due_at": t["due_at"].isoformat()}, tz),
+        } for t in rows],
+        "dateless": [{"id": t["id"], "title": t["title"], "status": t["status"],
+                      "priority": t.get("priority", "medium"),
+                      "notes": t.get("notes") or ""}
+                     for t in dateless],
+    }
+
+
 class EditIn(BaseModel):
     edited_line: str
+
+
+@app.post("/api/tasks")
+def create_task_direct(body: EditIn, authorization: str | None = Header(None)):
+    """Deterministic task creation, no LLM: the same 'Title @ YYYY-MM-DD HH:MM'
+    line as edits. Used by the calendar's click-a-slot quick-add."""
+    user = _user(authorization)
+    try:
+        title, due_at = parse_editable(body.edited_line,
+                                       ZoneInfo(config["timezone"]))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    intent = "create_reminder" if due_at else "create_task"
+    task_id = db.create_task(user_id=user["id"], title=title, intent=intent,
+                             due_at=due_at, source="web",
+                             raw_transcript=body.edited_line)
+    db.log_event(task_id, "created", {"via": "web-quick-add"})
+    msg = messages.msg_added({"intent": intent, "title": title, "due_at": due_at})
+    return {"kind": "result", "message": msg, "ok": True, "task_id": task_id}
 
 
 @app.put("/api/tasks/{task_id}")
@@ -287,6 +380,71 @@ def complete_task(task_id: int, authorization: str | None = Header(None)):
     return {"kind": "result", "message": messages.msg_completed(task), "ok": True}
 
 
+PRIORITIES = ("low", "medium", "high")
+
+
+class PriorityIn(BaseModel):
+    priority: str
+
+
+@app.post("/api/tasks/{task_id}/priority")
+def set_priority(task_id: int, body: PriorityIn,
+                 authorization: str | None = Header(None)):
+    user = _user(authorization)
+    _own_task(task_id, user)
+    if body.priority not in PRIORITIES:
+        raise HTTPException(400, f"priority must be one of: {', '.join(PRIORITIES)}")
+    db.set_priority(task_id, body.priority)
+    db.log_event(task_id, "reprioritized", {"via": "web", "priority": body.priority})
+    return {"kind": "result", "message": f"Priority set to {body.priority}.", "ok": True}
+
+
+class NotesIn(BaseModel):
+    notes: str = ""
+
+
+@app.post("/api/tasks/{task_id}/notes")
+def set_notes(task_id: int, body: NotesIn,
+              authorization: str | None = Header(None)):
+    user = _user(authorization)
+    _own_task(task_id, user)
+    db.set_notes(task_id, body.notes)
+    db.log_event(task_id, "note", {"via": "web", "len": len(body.notes)})
+    return {"kind": "result", "message": "Notes saved.", "ok": True}
+
+
+def _clean_checklist(items) -> list[dict]:
+    """Normalize a subtask checklist: drop blanks, cap counts, coerce types."""
+    if not isinstance(items, list):
+        raise HTTPException(400, "checklist must be a list")
+    out = []
+    for it in items[:200]:                      # sane upper bound
+        if not isinstance(it, dict):
+            continue
+        text = str(it.get("text", "")).strip()[:500]
+        if text:
+            out.append({"text": text, "done": bool(it.get("done"))})
+    return out
+
+
+class ChecklistIn(BaseModel):
+    items: Any = []   # validated by _clean_checklist so bad input gives a clean 400
+
+
+@app.post("/api/tasks/{task_id}/checklist")
+def set_checklist(task_id: int, body: ChecklistIn,
+                  authorization: str | None = Header(None)):
+    user = _user(authorization)
+    _own_task(task_id, user)
+    items = _clean_checklist(body.items)
+    db.set_checklist(task_id, items)
+    done = sum(1 for i in items if i["done"])
+    db.log_event(task_id, "checklist", {"via": "web", "total": len(items), "done": done})
+    return {"kind": "result", "ok": True, "checklist": items,
+            "all_done": bool(items) and done == len(items),
+            "message": "Subtasks saved."}
+
+
 class SnoozeIn(BaseModel):
     hours: float = 1.0
 
@@ -309,6 +467,17 @@ def dismiss_task(task_id: int, authorization: str | None = Header(None)):
     db.set_status(task_id, "cancelled")
     db.log_event(task_id, "cancelled", {"via": "web"})
     return {"kind": "result", "message": messages.msg_cancelled(), "ok": True}
+
+
+@app.post("/api/tasks/{task_id}/reopen")
+def reopen_task(task_id: int, authorization: str | None = Header(None)):
+    user = _user(authorization)
+    task = _own_task(task_id, user)
+    if task["status"] not in ("done", "cancelled"):
+        raise HTTPException(400, "Only done or dismissed tasks can be reopened")
+    db.reopen_task(task_id)
+    db.log_event(task_id, "reopened", {"via": "web"})
+    return {"kind": "result", "message": f"Reopened: {task['title']}", "ok": True}
 
 
 # ---------------- per-user settings ----------------
@@ -369,6 +538,65 @@ def admin_list_users(authorization: str | None = Header(None)):
     return {"users": [{"id": u["id"], "name": u["name"],
                        "is_admin": bool(u.get("is_admin"))}
                       for u in db.list_users()]}
+
+
+# Helper run in a DETACHED child process: wait for this server to exit and
+# release the port, then start a fresh server with the same command line.
+# (os.execv is NOT usable here: on Windows it spawns the replacement while the
+# old process still holds the listening socket, so the new server can't bind
+# port 8765 and dies immediately — which looked like "restart kills the app".)
+_RESTART_HELPER = r"""
+import subprocess, socket, sys, time
+port = int(sys.argv[1]); cwd = sys.argv[2]; cmd = sys.argv[3:]
+deadline = time.time() + 30
+while time.time() < deadline:                 # wait until the port is free
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        s.close()
+        break
+    except OSError:
+        s.close()
+        time.sleep(0.3)
+time.sleep(0.5)                               # let the OS finish cleanup
+flags = getattr(subprocess, "DETACHED_PROCESS", 0)
+subprocess.Popen(cmd, cwd=cwd, creationflags=flags,
+                 close_fds=True, start_new_session=True)
+"""
+
+
+def _default_restart() -> None:
+    """Start a detached helper that relaunches the server once this process
+    has exited, then exit. Picks up code and config changes. NOT sufficient
+    after dependency changes — those need stop + pip install + start."""
+    port = str((config or {}).get("server", {}).get("port", 8765))
+    cmd = [sys.executable, os.path.abspath(sys.argv[0])] + sys.argv[1:]
+    log.warning("Spawning restart helper, then exiting (port %s)", port)
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", _RESTART_HELPER, port, os.getcwd(), *cmd],
+            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+            close_fds=True, start_new_session=True,
+        )
+    except Exception:
+        log.exception("Could not spawn restart helper — NOT exiting")
+        return
+    # Hard exit: releases the listening socket immediately so the helper's
+    # freshly started server can bind it.
+    os._exit(0)
+
+
+restart_fn = _default_restart  # replaceable in tests
+
+
+@app.post("/api/admin/restart")
+def admin_restart(authorization: str | None = Header(None)):
+    _admin(authorization)
+    log.warning("Server restart requested via web UI")
+    # Respond first, then restart a moment later so the client gets its answer.
+    threading.Timer(1.0, restart_fn).start()
+    return {"kind": "result", "ok": True,
+            "message": "Restarting — the server will be back in a few seconds."}
 
 
 @app.post("/api/admin/users")

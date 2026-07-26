@@ -14,7 +14,49 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
-  .wrap { max-width: 760px; margin: 0 auto; padding: 16px; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 16px; }   /* login screen */
+
+  /* ---- app shell: fixed left rail + fluid content ---- */
+  .shell { display: flex; min-height: 100vh; }
+  .rail { width: 210px; flex-shrink: 0; background: var(--panel);
+          border-right: 1px solid #45475a; padding: 16px 12px;
+          display: flex; flex-direction: column; gap: 4px;
+          position: sticky; top: 0; height: 100vh; }
+  .rail h1 { font-size: 18px; margin: 4px 6px 2px; }
+  .rail .who { font-size: 11.5px; color: var(--dim); margin: 0 6px 14px; }
+  .rail nav { display: flex; flex-direction: column; gap: 2px; }
+  .rail nav button { background: transparent; border: none; color: var(--dim);
+                     text-align: left; padding: 8px 10px; border-radius: 8px;
+                     display: flex; align-items: center; gap: 8px; width: 100%; }
+  .rail nav button:hover { background: var(--field); color: var(--fg); }
+  .rail nav button.active { background: var(--field); color: var(--fg);
+                            font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+  .count { margin-left: auto; font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+           background: #3b3d52; color: var(--dim); }
+  .count.accent { background: #2c3a58; color: var(--accent); }
+  .count.err { background: #4a2a35; color: var(--err); }
+  .rail .foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+  .main { flex: 1; min-width: 0; padding: 20px 24px 60px; }
+  /* each view keeps a width that suits its content, instead of one global cap */
+  .view { max-width: 1000px; }
+  #view-calendar { max-width: 1400px; }
+  #view-review, #view-settings { max-width: 860px; }
+  #view-admin { max-width: 720px; }
+
+  /* narrow screens (phones): rail becomes a top bar */
+  @media (max-width: 860px) {
+    .shell { flex-direction: column; }
+    .rail { width: auto; height: auto; position: static; flex-direction: row;
+            align-items: center; flex-wrap: wrap; border-right: none;
+            border-bottom: 1px solid #45475a; padding: 10px 12px; }
+    .rail h1 { margin: 0 10px 0 0; }
+    .rail .who { display: none; }
+    .rail nav { flex-direction: row; flex-wrap: wrap; gap: 2px; }
+    .rail nav button { width: auto; }
+    .rail nav button.active { box-shadow: inset 0 -2px 0 var(--accent); }
+    .rail .foot { margin: 0 0 0 auto; }
+    .main { padding: 14px; }
+  }
   h1 { font-size: 20px; margin: 8px 0 16px; }
   h1 small { color: var(--dim); font-weight: normal; font-size: 13px; }
   input, button, select {
@@ -46,9 +88,113 @@
   .badge.cancelled { color: var(--dim); text-decoration: line-through; }
   .field { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
   .field label { font-size: 12.5px; color: var(--dim); }
+  /* calendar */
+  .cal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .cal-title { font-size: 16px; font-weight: 600; min-width: 150px; text-align: center; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .cal-dow { text-align: center; color: var(--dim); font-size: 11px; padding: 2px 0; }
+  .cal-day { background: var(--panel); border-radius: 8px; height: 96px;
+             overflow: hidden; box-sizing: border-box;
+             padding: 4px 5px; cursor: pointer; border: 1px solid #45475a; }
+  .cal-day:hover { border-color: var(--accent); }
+  .cal-day.today .dnum { color: var(--accent); font-weight: 700; }
+  .cal-day.selected { outline: 2px solid var(--accent); }
+  .cal-day.empty { visibility: hidden; }
+  .cal-day .dnum { font-size: 11px; color: var(--dim); }
+  .chip { font-size: 10.5px; border-radius: 4px; padding: 1px 4px; margin-top: 2px;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          background: var(--field); }
+  .chip.open { color: var(--accent); }
+  .chip.done { color: var(--ok); }
+  .chip.overdue { color: var(--err); }
+  .chip.snoozed { color: var(--warn); }
+  .chip.cancelled { color: var(--dim); text-decoration: line-through; }
+  .chip.pending { color: #cba6f7; }
+  /* priority */
+  .task-card { border-left: 4px solid #45475a; display: block; }
+  .task-card.prio-high { border-left-color: var(--err); }
+  .task-card.prio-medium { border-left-color: var(--warn); }
+  .task-card.prio-low { border-left-color: var(--accent); }
+  select.prio { font-size: 12px; padding: 3px 6px; border-radius: 6px;
+                background: var(--field); border: 1px solid #45475a; }
+  select.prio.prio-high { color: var(--err); }
+  select.prio.prio-medium { color: var(--warn); }
+  select.prio.prio-low { color: var(--accent); }
+  .notes-area { margin-top: 10px; }
+  .notes-area textarea { width: 100%; min-height: 44px; resize: none; overflow: hidden;
+    background: var(--field); color: var(--fg); border: 1px solid #45475a;
+    border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13.5px; }
+  .task-head { cursor: pointer; }
+  .task-head:hover .thtitle { color: var(--accent); }
+  .task-head .caret { display: inline-block; transition: transform .12s;
+                      color: var(--dim); font-size: 11px; margin-right: 3px; }
+  .task-card.open .task-head .caret { transform: rotate(90deg); }
+  .notes-flag { color: var(--accent); font-size: 12px; margin-left: 4px; }
+  .prog { font-size: 11px; color: var(--accent); margin-left: 6px; }
+  .sect-label { font-size: 11px; letter-spacing: .5px; margin-bottom: 4px; }
+  .subitem { display: flex; align-items: center; gap: 8px; padding: 3px 2px; font-size: 13.5px; }
+  .subitem.done > span { text-decoration: line-through; color: var(--dim); }
+  .subitem input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+  .subitem .subdel { margin-left: auto; background: transparent; border: none; color: var(--dim);
+                     cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
+  .subitem .subdel:hover { color: var(--err); }
+  .subprompt { font-size: 12.5px; color: var(--ok); margin-top: 8px; }
+  #micBtn.rec, .note-mic.rec { background: var(--err); color: #11111b; font-weight: 700; }
+  /* priority dot for calendar chips (shown only for non-default priorities) */
+  .pdot { font-size: 9px; margin-right: 2px; vertical-align: middle; }
+  .pdot.high { color: var(--err); } .pdot.low { color: var(--accent); }
+  /* week view */
+  .view-btn.active { background: var(--accent); color: #11111b; border-color: var(--accent); }
+  .week-layout { display: flex; gap: 14px; }
+  .week-side { width: 195px; flex-shrink: 0; }
+  .mini-head { display: flex; align-items: center; justify-content: space-between;
+               margin-bottom: 6px; font-size: 12.5px; font-weight: 600; }
+  .mini-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .mini-cell { text-align: center; font-size: 11px; padding: 3px 0 6px; border-radius: 5px;
+               cursor: pointer; position: relative; }
+  .mini-cell.dow { color: var(--dim); cursor: default; padding-bottom: 3px; }
+  .mini-cell:not(.dow):hover { background: var(--field); }
+  .mini-cell.other { color: #585b70; }
+  .mini-cell.today { color: var(--accent); font-weight: 700; }
+  .mini-cell.inweek { background: var(--field); }
+  .mini-cell .dot { position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+                    width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+  .week-main { flex: 1; min-width: 0; }
+  .allday { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; min-height: 18px; }
+  .week-dayhead { display: grid; grid-template-columns: 48px repeat(7, 1fr);
+                  font-size: 11.5px; text-align: center; padding-bottom: 4px; }
+  .week-dayhead .today { color: var(--accent); font-weight: 700; }
+  .week-scroll { height: 540px; overflow-y: auto; border: 1px solid #45475a;
+                 border-radius: 10px; background: var(--panel); }
+  .week-grid { display: grid; grid-template-columns: 48px repeat(7, 1fr); }
+  .wg-hour { height: 44px; font-size: 10px; color: var(--dim); text-align: right;
+             padding-right: 5px; box-sizing: border-box; }
+  .wg-day { position: relative; border-left: 1px solid #383a4d; height: 1056px; cursor: copy;
+            background-image: repeating-linear-gradient(to bottom, transparent 0 43px, #313244 43px 44px); }
+  .wblock { position: absolute; right: 2px; height: 21px; line-height: 21px; border-radius: 4px;
+            font-size: 10.5px; padding: 0 4px; overflow: hidden; white-space: nowrap;
+            text-overflow: ellipsis; cursor: pointer; border-left: 3px solid;
+            box-sizing: border-box; background: var(--field); }
+  .wblock.open { background: #2c3a58; border-color: var(--accent); color: #b6cdfb; }
+  .wblock.overdue { background: #4a2a35; border-color: var(--err); color: var(--err); }
+  .wblock.snoozed { background: #4a4030; border-color: var(--warn); color: var(--warn); }
+  .wblock.done { background: #2a4032; border-color: var(--ok); color: var(--ok); }
+  .wblock.cancelled { background: #2f2f3a; border-color: #6c7086; color: #8b8fa3;
+                      text-decoration: line-through; }
+  .wblock.pending { background: #3a3050; border-color: #cba6f7; color: #cba6f7; }
+  /* priority overrides the left edge (status keeps the fill tint) — after status rules so it wins */
+  .wblock.prio-high { border-left-color: var(--err); }
+  .wblock.prio-medium { border-left-color: var(--warn); }
+  .wblock.prio-low { border-left-color: var(--accent); }
+  .now-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--err);
+              z-index: 5; pointer-events: none; }
+  .now-line::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px;
+                      height: 8px; border-radius: 50%; background: var(--err); }
   pre { background: var(--field); border-radius: 8px; padding: 10px;
         overflow-x: auto; font-size: 12.5px; margin: 8px 0 0; white-space: pre-wrap; }
   #micBtn.rec { background: var(--err); color: #11111b; font-weight: 700; }
+  #waveCanvas { width: 100%; height: 40px; margin-top: 8px; background: var(--field);
+                border-radius: 8px; display: block; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
            background: var(--field); border: 1px solid var(--accent);
            padding: 10px 18px; border-radius: 10px; display: none; max-width: 90%; }
@@ -56,10 +202,10 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>Plate <small id="who"></small></h1>
 
-  <!-- ============ LOGIN ============ -->
+<!-- ============ LOGIN ============ -->
+<div class="wrap" id="loginWrap">
+  <h1>🍽️ Plate</h1>
   <div id="login" class="card hidden">
     <p>Paste your API token (from <code>create_user.py</code> or an admin):</p>
     <div class="row">
@@ -68,20 +214,32 @@
     </div>
     <p id="loginMsg" class="err"></p>
   </div>
+</div>
 
-  <!-- ============ APP ============ -->
-  <div id="appView" class="hidden">
-    <div class="tabs">
-      <button id="tab-tasks" class="active" onclick="showTab('tasks')">Tasks</button>
-      <button id="tab-review" onclick="showTab('review')">Training review</button>
+<!-- ============ APP ============ -->
+<div id="appView" class="shell hidden">
+  <aside class="rail">
+    <h1>🍽️ Plate</h1>
+    <div class="who" id="who"></div>
+    <nav>
+      <button id="tab-tasks" class="active" onclick="showTab('tasks')">
+        Tasks <span class="count accent hidden" id="countToday"></span></button>
+      <button id="tab-calendar" onclick="showTab('calendar')">Calendar</button>
+      <button id="tab-review" onclick="showTab('review')">
+        Training review <span class="count hidden" id="countReview"></span></button>
       <button id="tab-settings" onclick="showTab('settings')">Settings</button>
       <button id="tab-admin" class="hidden" onclick="showTab('admin')">Users</button>
-      <span class="grow"></span>
+    </nav>
+    <div class="foot">
+      <div class="dim" id="railOverdue" style="font-size:11px;padding:0 6px"></div>
       <button class="small" onclick="logout()">Sign out</button>
     </div>
+  </aside>
+
+  <main class="main">
 
     <!-- Tasks -->
-    <div id="view-tasks">
+    <div id="view-tasks" class="view">
       <div class="card">
         <div class="row">
           <input id="reqInput" class="grow" placeholder='e.g. "remind me to call Alex at 2"'
@@ -89,6 +247,7 @@
           <button id="micBtn" onclick="toggleMic()" title="Voice input">🎤</button>
           <button class="primary" onclick="sendRequest()">Send</button>
         </div>
+        <canvas id="waveCanvas" class="hidden" height="40"></canvas>
         <div id="pendingBox" class="hidden">
           <p id="pendingPreview" style="color:var(--accent);margin:10px 0 6px"></p>
           <div class="row">
@@ -116,8 +275,65 @@
       <div id="taskList"></div>
     </div>
 
+    <!-- Calendar -->
+    <div id="view-calendar" class="view hidden">
+      <div class="cal-head">
+        <button class="small" onclick="calNav(-1)">◀</button>
+        <span class="cal-title" id="calTitle"></span>
+        <button class="small" onclick="calNav(1)">▶</button>
+        <button class="small" onclick="calToday()">Today</button>
+        <span class="grow"></span>
+        <button class="small view-btn" id="vbtn-week" onclick="setCalView('week')">Week</button>
+        <button class="small view-btn" id="vbtn-month" onclick="setCalView('month')">Month</button>
+        <span class="dim" style="font-size:11px;margin-left:8px">
+          <span class="chip open">open</span> <span class="chip overdue">overdue</span>
+          <span class="chip snoozed">snoozed</span> <span class="chip done">done</span>
+          <span class="chip cancelled">dismissed</span>
+        </span>
+      </div>
+
+      <!-- month view -->
+      <div id="monthWrap" class="hidden">
+        <div class="cal-grid" id="calGrid"></div>
+        <p class="dim" style="font-size:11.5px">Only tasks with a due time appear on the grid — dateless to-dos live in the Tasks tab and the week view's all-day strip.</p>
+      </div>
+
+      <!-- week view -->
+      <div id="weekWrap" class="hidden">
+        <div class="week-layout">
+          <div class="week-side">
+            <div class="mini-head">
+              <button class="small" onclick="miniNav(-1)">◀</button>
+              <span id="miniTitle"></span>
+              <button class="small" onclick="miniNav(1)">▶</button>
+            </div>
+            <div class="mini-grid" id="miniGrid"></div>
+            <p class="dim" style="font-size:10.5px;margin-top:8px">Click a day to jump. Dot = entries. Click an empty slot in the grid to add a task there.</p>
+          </div>
+          <div class="week-main">
+            <div id="quickAdd" class="hidden" style="margin-bottom:8px">
+              <div class="row">
+                <input id="quickAddInput" class="grow" placeholder="Type a title before the @">
+                <button class="small primary" onclick="quickAddSave()">Add</button>
+                <button class="small" onclick="quickAddHide()">Cancel</button>
+              </div>
+              <div class="err" id="quickAddMsg"></div>
+            </div>
+            <div class="allday" id="alldayStrip"></div>
+            <div class="week-dayhead" id="weekDayHead"></div>
+            <div class="week-scroll" id="weekScroll">
+              <div class="week-grid" id="weekGrid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="calDayTitle" style="margin-top:8px;font-weight:600"></div>
+      <div id="calDayList"></div>
+    </div>
+
     <!-- Review -->
-    <div id="view-review" class="hidden">
+    <div id="view-review" class="view hidden">
       <p class="dim">Your cancelled (<span class="badge rejected">rejected</span>) and edited
       (<span class="badge corrected">corrected</span>) requests. Copy the suggested YAML into
       <code>server/examples.yaml</code> to teach the assistant — every entry makes it smarter.</p>
@@ -125,11 +341,11 @@
     </div>
 
     <!-- Settings -->
-    <div id="view-settings" class="hidden">
+    <div id="view-settings" class="view hidden">
       <div class="card">
         <p class="dim" style="margin-top:0">When and how you're reminded. Stored on the server per user — applies on every device you use.</p>
         <div class="row" style="gap:14px">
-          <div class="field"><label>Notifications from</label><input id="s_notify_from" type="time"></div>
+          <div class="field"><label>Notifications from (same times = always on)</label><input id="s_notify_from" type="time"></div>
           <div class="field"><label>until</label><input id="s_notify_until" type="time"></div>
           <div class="field"><label>Remind minutes BEFORE due (0 = at due time)</label><input id="s_remind_lead_minutes" type="number" min="0" max="60"></div>
         </div>
@@ -148,10 +364,20 @@
         </div>
       </div>
       <p class="dim">Reminders appear as toasts on every machine running the tray client (checked every 15 s). Outside your notification window they wait and fire when it opens.</p>
+
+      <div class="card hidden" id="restartCard">
+        <div class="row">
+          <div class="grow">
+            <div style="font-weight:600">Server</div>
+            <div class="dim">Restart the Plate server process (admins only). Picks up code and config changes; everyone is disconnected for a few seconds. Not enough after dependency changes — use the stop/start scripts for those.</div>
+          </div>
+          <button class="small" onclick="restartServer()">Restart server</button>
+        </div>
+      </div>
     </div>
 
     <!-- Admin -->
-    <div id="view-admin" class="hidden">
+    <div id="view-admin" class="view hidden">
       <div class="card">
         <div class="row">
           <input id="newUserName" class="grow" placeholder="New user's name">
@@ -166,7 +392,8 @@
       </div>
       <div id="userList"></div>
     </div>
-  </div>
+
+  </main>
 </div>
 <div id="toast"></div>
 
@@ -186,6 +413,7 @@ function toast(msg, isErr) {
 }
 function copyText(s) { navigator.clipboard.writeText(s).then(() => toast("Copied")); }
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+function escAttr(s) { return esc(s).replace(/"/g, "&quot;"); }
 
 async function apiCall(path, opts = {}) {
   opts.headers = Object.assign({"Authorization": "Bearer " + TOKEN,
@@ -209,15 +437,66 @@ async function doLogin() {
 function logout() {
   localStorage.removeItem("va_token"); TOKEN = "";
   $("appView").classList.add("hidden");
+  $("loginWrap").classList.remove("hidden");
   $("login").classList.remove("hidden");
 }
 function boot(me) {
+  $("loginWrap").classList.add("hidden");
   $("login").classList.add("hidden");
   $("appView").classList.remove("hidden");
-  $("who").textContent = "— " + me.name;
+  $("who").textContent = "signed in as " + me.name;
   $("tab-admin").classList.toggle("hidden", !me.is_admin);
+  $("restartCard").classList.toggle("hidden", !me.is_admin);
   showTab("tasks");
   startNotifications();
+  refreshCounts();
+  setInterval(refreshCounts, 60000);
+}
+
+// ---------- live counts in the rail ----------
+function setCount(id, n, cls) {
+  const el = $(id);
+  el.textContent = n;
+  el.className = "count " + (cls || "") + (n ? "" : " hidden");
+}
+async function refreshCounts() {
+  try {
+    const [today, overdue, reviews] = await Promise.all([
+      apiCall("/api/tasks?filter=today"),
+      apiCall("/api/tasks?filter=overdue"),
+      apiCall("/api/reviews"),
+    ]);
+    setCount("countToday", today.tasks.length, "accent");
+    setCount("countReview", reviews.reviews.length, "");
+    const n = overdue.tasks.length;
+    $("railOverdue").innerHTML = n
+      ? `<span class="count err">${n}</span> overdue —
+         <a href="#" style="color:var(--err)"
+            onclick="showTab('tasks');$('filterSel').value='overdue';loadTasks();return false">show</a>`
+      : "";
+  } catch (e) { /* offline: leave the last known counts */ }
+}
+
+async function restartServer() {
+  if (!confirm("Restart the Plate server? Everyone is disconnected for a few seconds.")) return;
+  try {
+    const r = await apiCall("/api/admin/restart", {method: "POST", body: "{}"});
+    toast(r.message);
+  } catch (e) { toast(e.message, 1); return; }
+  // Poll /api/health until the new process answers, then reload. (During the
+  // gap the browser may show a proxy error if you navigate — just wait.)
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries++;
+    try {
+      const res = await fetch("/api/health", {cache: "no-store"});
+      if (res.ok) { clearInterval(timer); location.reload(); return; }
+    } catch (e) { /* still down */ }
+    if (tries > 40) {   // ~80 s
+      clearInterval(timer);
+      toast("Server didn't come back — check server/logs/server.log", 1);
+    }
+  }, 2000);
 }
 
 // ---------- reminder notifications (browser) ----------
@@ -246,8 +525,9 @@ async function pollNotifs() {
           toast(n.title + ": " + n.body);
         }
       }
-      if (data.notifications.length && !$("view-tasks").classList.contains("hidden")) {
-        loadTasks();   // a fired reminder often changes the list
+      if (data.notifications.length) {
+        refreshCounts();
+        if (!$("view-tasks").classList.contains("hidden")) loadTasks();
       }
     }
     notifCursor = data.latest_id;
@@ -256,14 +536,316 @@ async function pollNotifs() {
 
 // ---------- tabs ----------
 function showTab(name) {
-  for (const t of ["tasks", "review", "settings", "admin"]) {
+  for (const t of ["tasks", "calendar", "review", "settings", "admin"]) {
     $("view-" + t).classList.toggle("hidden", t !== name);
     $("tab-" + t).classList.toggle("active", t === name);
   }
   if (name === "tasks") loadTasks();
+  if (name === "calendar") { if (!calYear) calToday(); else setCalView(calView); }
   if (name === "review") loadReviews();
   if (name === "settings") loadSettings();
   if (name === "admin") loadUsers();
+}
+
+// ---------- calendar (shared state, month + week views) ----------
+let calYear = 0, calMonth = 0, calSelectedDay = null, calTasks = [];
+let calView = localStorage.getItem("plate_calview") || "week";
+let weekStart = null;          // Date of the shown week's Monday
+let weekData = null;           // /api/week payload
+let miniYear = 0, miniMonth = 0;
+const MONTHS = ["January","February","March","April","May","June","July",
+                "August","September","October","November","December"];
+const HOUR_PX = 44;
+
+function mondayOf(d) {
+  const x = new Date(d);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+function isoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function setCalView(v) {
+  calView = v;
+  localStorage.setItem("plate_calview", v);
+  $("vbtn-week").classList.toggle("active", v === "week");
+  $("vbtn-month").classList.toggle("active", v === "month");
+  $("weekWrap").classList.toggle("hidden", v !== "week");
+  $("monthWrap").classList.toggle("hidden", v !== "month");
+  $("calDayTitle").textContent = ""; $("calDayList").innerHTML = "";
+  refreshCal();
+}
+function refreshCal() {
+  if (calView === "week") loadWeek(); else loadCalendar();
+}
+function calToday() {
+  const d = new Date();
+  calYear = d.getFullYear(); calMonth = d.getMonth() + 1;
+  calSelectedDay = d.getDate();
+  weekStart = mondayOf(d);
+  miniYear = calYear; miniMonth = calMonth;
+  setCalView(calView);   // re-applies button state and refreshes
+}
+function calNav(step) {
+  if (calView === "week") {
+    weekStart.setDate(weekStart.getDate() + step * 7);
+    const mid = new Date(weekStart); mid.setDate(mid.getDate() + 3);
+    miniYear = mid.getFullYear(); miniMonth = mid.getMonth() + 1;
+    loadWeek();
+  } else {
+    calMonth += step;
+    if (calMonth === 0) { calMonth = 12; calYear--; }
+    if (calMonth === 13) { calMonth = 1; calYear++; }
+    calSelectedDay = null;
+    loadCalendar();
+  }
+}
+function chipClass(t) {
+  if (t.status === "done") return "done";
+  if (t.status === "cancelled") return "cancelled";
+  if (t.status === "pending_confirmation") return "pending";
+  if (t.overdue) return "overdue";
+  if (t.status === "snoozed") return "snoozed";
+  return "open";
+}
+// leading priority dot on calendar chips — only for non-default priorities
+function pdot(t) {
+  const p = t.priority || "medium";
+  return p === "medium" ? "" : `<span class="pdot ${p}">●</span>`;
+}
+async function loadCalendar() {
+  const data = await apiCall(`/api/calendar?year=${calYear}&month=${calMonth}`)
+    .catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  calTasks = data.tasks;
+  $("calTitle").textContent = `${MONTHS[calMonth - 1]} ${calYear}`;
+
+  const byDay = {};
+  for (const t of calTasks) (byDay[t.day] ??= []).push(t);
+
+  const today = new Date();
+  const isThisMonth = today.getFullYear() === calYear && today.getMonth() + 1 === calMonth;
+  const firstDow = (new Date(calYear, calMonth - 1, 1).getDay() + 6) % 7; // Monday = 0
+  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+
+  let html = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
+    .map(d => `<div class="cal-dow">${d}</div>`).join("");
+  for (let i = 0; i < firstDow; i++) html += `<div class="cal-day empty"></div>`;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const items = byDay[day] || [];
+    const cls = ["cal-day",
+                 isThisMonth && day === today.getDate() ? "today" : "",
+                 day === calSelectedDay ? "selected" : ""].join(" ");
+    const tip = t => `${t.time} ${t.title} — ${t.status} · ${t.priority || "medium"} priority${t.overdue ? " (overdue)" : ""}`;
+    const chips = items.slice(0, 3).map(t =>
+      `<div class="chip ${chipClass(t)}" title="${escAttr(tip(t))}">${pdot(t)}${t.time} ${esc(t.title)}</div>`).join("");
+    const more = items.length > 3
+      ? `<div class="chip" title="${escAttr(items.slice(3).map(tip).join("\n"))}">+${items.length - 3} more</div>`
+      : "";
+    html += `<div class="${cls}" onclick="calShowDay(${day})">
+               <div class="dnum">${day}</div>${chips}${more}</div>`;
+  }
+  $("calGrid").innerHTML = html;
+  if (calSelectedDay) calShowDay(calSelectedDay);
+  else { $("calDayTitle").textContent = ""; $("calDayList").innerHTML = ""; }
+}
+
+// ---------- week view ----------
+async function loadWeek() {
+  const startIso = isoDate(weekStart);
+  const data = await apiCall("/api/week?start=" + startIso)
+    .catch(e => (toast(e.message, 1), null));
+  if (!data) return;
+  weekData = data;
+
+  const end = new Date(weekStart); end.setDate(end.getDate() + 6);
+  $("calTitle").textContent =
+    `${weekStart.getDate()} ${MONTHS[weekStart.getMonth()].slice(0,3)} – ` +
+    `${end.getDate()} ${MONTHS[end.getMonth()].slice(0,3)} ${end.getFullYear()}`;
+
+  // all-day strip: dateless open tasks
+  $("alldayStrip").innerHTML = data.dateless.map(t =>
+    `<span class="chip ${t.status === "snoozed" ? "snoozed" : "open"}"
+           title="No due date — click to see in Tasks"
+           onclick="showTab('tasks')">${esc(t.title)}</span>`).join("") ||
+    '<span class="dim" style="font-size:10.5px">no dateless tasks</span>';
+
+  // day headers
+  const todayIso = isoDate(new Date());
+  const DOWS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+  let head = `<div></div>`;
+  const dayDates = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(weekStart); d.setDate(d.getDate() + i);
+    dayDates.push(isoDate(d));
+    head += `<div class="${isoDate(d) === todayIso ? "today" : ""}">
+               ${DOWS[i]} ${d.getDate()}</div>`;
+  }
+  $("weekDayHead").innerHTML = head;
+
+  // time column + 7 day columns
+  const byDate = {};
+  for (const t of data.tasks) (byDate[t.date] ??= []).push(t);
+
+  let grid = `<div>` + Array.from({length: 24}, (_, h) =>
+    `<div class="wg-hour">${String(h).padStart(2, "0")}:00</div>`).join("") + `</div>`;
+
+  const tip = t => `${t.time} ${t.title} — ${t.status} · ${t.priority || "medium"} priority${t.overdue ? " (overdue)" : ""}`;
+  for (const dateStr of dayDates) {
+    const items = (byDate[dateStr] || []).sort((a, b) => a.time < b.time ? -1 : 1);
+    let blocks = "";
+    items.forEach((t, i) => {
+      // cascade overlapping blocks (within 30 min) sideways, Outlook-style
+      let lane = 0;
+      for (let j = 0; j < i; j++) {
+        const dt = Math.abs((items[j].hour * 60 + items[j].minute) - (t.hour * 60 + t.minute));
+        if (dt < 30) lane++;
+      }
+      const top = (t.hour * 60 + t.minute) / 60 * HOUR_PX;
+      blocks += `<div class="wblock ${chipClass(t)} prio-${t.priority || "medium"}"
+        style="top:${top}px;left:${2 + lane * 14}px;z-index:${2 + lane}"
+        title="${escAttr(tip(t))}"
+        onclick="event.stopPropagation(); weekShowDate('${dateStr}')">${t.time} ${esc(t.title)}</div>`;
+    });
+    const nowLine = dateStr === todayIso ? `<div class="now-line" id="nowLine"></div>` : "";
+    grid += `<div class="wg-day" data-date="${dateStr}"
+                  onclick="slotClick(event, '${dateStr}')">${blocks}${nowLine}</div>`;
+  }
+  $("weekGrid").innerHTML = grid;
+
+  positionNowLine();
+  // scroll to just before the first task, or to 07:00
+  const first = data.tasks.length
+    ? Math.min(...data.tasks.map(t => t.hour)) : 8;
+  $("weekScroll").scrollTop = Math.max(0, (first - 1) * HOUR_PX);
+
+  renderMini();
+}
+
+function positionNowLine() {
+  const el = document.getElementById("nowLine");
+  if (!el) return;
+  const now = new Date();
+  el.style.top = ((now.getHours() * 60 + now.getMinutes()) / 60 * HOUR_PX) + "px";
+}
+setInterval(positionNowLine, 60000);
+
+function weekShowDate(dateStr) {
+  const items = (weekData?.tasks || []).filter(t => t.date === dateStr);
+  const d = new Date(dateStr);
+  $("calDayTitle").textContent =
+    `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} — ${items.length} item(s)`;
+  $("calDayList").innerHTML = items.map(t => {
+    const active = t.status === "open" || t.status === "snoozed";
+    const closed = t.status === "done" || t.status === "cancelled";
+    const buttons = active ? `
+      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
+      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
+      : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+    return `
+    <div class="card row">
+      <div class="grow">
+        <div>${esc(t.title)} ${taskBadges(t)}</div>
+        <div class="dim">${t.time}</div>
+      </div>${buttons}
+    </div>`;
+  }).join("") || '<p class="dim">Nothing scheduled this day.</p>';
+}
+
+// ----- click an empty slot -> quick-add at that time (no LLM, exact) -----
+function slotClick(event, dateStr) {
+  const y = event.offsetY;
+  const minutes = Math.round(y / HOUR_PX * 60 / 30) * 30;
+  const hh = String(Math.min(23, Math.floor(minutes / 60))).padStart(2, "0");
+  const mm = String(minutes % 60).padStart(2, "0");
+  $("quickAdd").classList.remove("hidden");
+  $("quickAddMsg").textContent = "";
+  const input = $("quickAddInput");
+  input.value = ` @ ${dateStr} ${hh}:${mm}`;
+  input.focus();
+  input.setSelectionRange(0, 0);
+  input.onkeydown = e => {
+    if (e.key === "Enter") quickAddSave();
+    if (e.key === "Escape") quickAddHide();
+  };
+}
+function quickAddHide() { $("quickAdd").classList.add("hidden"); }
+async function quickAddSave() {
+  try {
+    const r = await apiCall("/api/tasks", {method: "POST",
+      body: JSON.stringify({edited_line: $("quickAddInput").value.trim()})});
+    toast(r.message);
+    quickAddHide();
+    loadWeek();
+  } catch (e) { $("quickAddMsg").textContent = e.message; }
+}
+
+// ----- mini month navigator -----
+function miniNav(step) {
+  miniMonth += step;
+  if (miniMonth === 0) { miniMonth = 12; miniYear--; }
+  if (miniMonth === 13) { miniMonth = 1; miniYear++; }
+  renderMini();
+}
+async function renderMini() {
+  const data = await apiCall(`/api/calendar?year=${miniYear}&month=${miniMonth}`)
+    .catch(() => null);
+  const busy = new Set((data?.tasks || []).map(t => t.day));
+  $("miniTitle").textContent = `${MONTHS[miniMonth - 1].slice(0,3)} ${miniYear}`;
+
+  const todayIso = isoDate(new Date());
+  const weekDates = new Set(Array.from({length: 7}, (_, i) => {
+    const d = new Date(weekStart); d.setDate(d.getDate() + i); return isoDate(d);
+  }));
+  const firstDow = (new Date(miniYear, miniMonth - 1, 1).getDay() + 6) % 7;
+  const daysInMonth = new Date(miniYear, miniMonth, 0).getDate();
+
+  let html = ["M","T","W","T","F","S","S"]
+    .map(d => `<div class="mini-cell dow">${d}</div>`).join("");
+  for (let i = 0; i < firstDow; i++) html += `<div class="mini-cell other"></div>`;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${miniYear}-${String(miniMonth).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+    const cls = ["mini-cell",
+                 iso === todayIso ? "today" : "",
+                 weekDates.has(iso) ? "inweek" : ""].join(" ");
+    html += `<div class="${cls}" onclick="miniJump('${iso}')">${day}` +
+            (busy.has(day) ? '<span class="dot"></span>' : "") + `</div>`;
+  }
+  $("miniGrid").innerHTML = html;
+}
+function miniJump(iso) {
+  weekStart = mondayOf(new Date(iso));
+  loadWeek().then?.(() => {});
+  setTimeout(() => weekShowDate(iso), 300);
+}
+function calShowDay(day) {
+  calSelectedDay = day;
+  for (const el of document.querySelectorAll(".cal-day"))
+    el.classList.remove("selected");
+  const cells = document.querySelectorAll(".cal-day:not(.empty)");
+  if (cells[day - 1]) cells[day - 1].classList.add("selected");
+
+  const items = calTasks.filter(t => t.day === day);
+  $("calDayTitle").textContent =
+    `${day} ${MONTHS[calMonth - 1]} ${calYear} — ${items.length} item(s)`;
+  $("calDayList").innerHTML = items.map(t => {
+    const active = t.status === "open" || t.status === "snoozed";
+    const closed = t.status === "done" || t.status === "cancelled";
+    const buttons = active ? `
+      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
+      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
+      : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+    return `
+    <div class="card row">
+      <div class="grow">
+        <div>${esc(t.title)} ${taskBadges(t)}</div>
+        <div class="dim">${t.time}</div>
+      </div>${buttons}
+    </div>`;
+  }).join("") || '<p class="dim">Nothing scheduled this day.</p>';
 }
 
 // ---------- settings ----------
@@ -309,21 +891,190 @@ async function loadTasks() {
   const data = await apiCall("/api/tasks?filter=" + $("filterSel").value).catch(e => (toast(e.message, 1), null));
   if (!data) return;
   TASKS = Object.fromEntries(data.tasks.map(t => [t.id, t]));
-  $("taskList").innerHTML = data.tasks.map(t => {
-    const active = t.status === "open" || t.status === "snoozed";
-    const buttons = active ? `
+  $("taskList").innerHTML = data.tasks.map(t => renderTaskCard(t)).join("")
+    || '<p class="dim">Nothing here — you\'re all clear.</p>';
+}
+
+function prioritySelect(t) {
+  const opt = p => `<option value="${p}"${t.priority === p ? " selected" : ""}>${p}</option>`;
+  return `<select class="prio prio-${t.priority}" title="Priority"
+            onchange="setPriority(${t.id}, this.value)">
+            ${opt("high")}${opt("medium")}${opt("low")}</select>`;
+}
+function renderTaskCard(t) {
+  const active = t.status === "open" || t.status === "snoozed";
+  const closed = t.status === "done" || t.status === "cancelled";
+  const buttons = active ? `
       <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
       <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
       <button class="small" onclick="editTask(${t.id})">Edit</button>
-      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>` : "";
-    return `
-    <div class="card row" id="task-${t.id}">
-      <div class="grow">
-        <div>${esc(t.title)} ${taskBadges(t)}</div>
-        <div class="dim">${esc(t.due_label)}</div>
-      </div>${buttons}
+      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
+    : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+  const hasNotes = (t.notes || "").trim().length > 0;
+  const cl = t.checklist || [];
+  const prog = cl.length ? ` ${cl.filter(s => s.done).length}/${cl.length}` : "";
+  const allSubsDone = cl.length > 0 && cl.every(s => s.done);
+  return `
+    <div class="card task-card prio-${t.priority}" id="task-${t.id}">
+      <div class="row">
+        <div class="grow task-head" onclick="toggleNotes(${t.id})"
+             title="Click to open subtasks & notes">
+          <div><span class="caret">▸</span><span class="thtitle">${esc(t.title)}</span><span class="prog" id="prog-${t.id}">${prog}</span>
+            ${taskBadges(t)}${hasNotes ? '<span class="notes-flag" title="has notes">📝</span>' : ""}</div>
+          <div class="dim">${esc(t.due_label)}</div>
+        </div>
+        ${prioritySelect(t)}
+        ${buttons}
+      </div>
+      <div class="notes-area hidden" id="notes-${t.id}">
+        <div class="dim sect-label">SUBTASKS</div>
+        <div id="subitems-${t.id}">${subItemsHtml(t.id)}</div>
+        <div class="row" style="margin-top:6px">
+          <input id="subInput-${t.id}" class="grow" placeholder="Add a subtask…"
+                 onkeydown="if(event.key==='Enter')addSub(${t.id})">
+          <button class="small note-mic" id="subMic-${t.id}"
+                  onclick="recordSubtask(${t.id})" title="Dictate a subtask">🎤</button>
+          <button class="small primary" onclick="addSub(${t.id})">Add</button>
+          <span class="dim" id="subMsg-${t.id}"></span>
+        </div>
+        <div id="subprompt-${t.id}" class="subprompt${allSubsDone ? "" : " hidden"}">
+          All subtasks done — <button class="small primary" onclick="taskAction(${t.id}, 'complete')">mark task done</button>
+        </div>
+        <div class="dim sect-label" style="margin-top:14px">NOTES</div>
+        <textarea id="notesText-${t.id}" oninput="autoGrow(this)"
+                  placeholder="Add notes to track this task…">${esc(t.notes || "")}</textarea>
+        <div class="row" style="margin-top:6px">
+          <button class="small note-mic" id="noteMic-${t.id}"
+                  onclick="recordNote(${t.id})" title="Dictate a note">🎤</button>
+          <button class="small primary" onclick="saveNotes(${t.id})">Save notes</button>
+          <span class="dim" id="notesMsg-${t.id}"></span>
+        </div>
+      </div>
     </div>`;
-  }).join("") || '<p class="dim">Nothing here — you\'re all clear.</p>';
+}
+
+async function setPriority(id, priority) {
+  try {
+    const r = await apiCall(`/api/tasks/${id}/priority`,
+      {method: "POST", body: JSON.stringify({priority})});
+    toast(r.message);
+    const card = $("task-" + id);
+    if (card) card.className = card.className.replace(/prio-\w+/, "prio-" + priority);
+    const sel = card && card.querySelector("select.prio");
+    if (sel) sel.className = "prio prio-" + priority;
+    if (TASKS[id]) TASKS[id].priority = priority;
+    if (!$("view-calendar").classList.contains("hidden")) refreshCal();
+  } catch (e) { toast(e.message, 1); }
+}
+
+// Grow a textarea to fit its content (must run while it's visible, since a
+// hidden element reports scrollHeight 0).
+function autoGrow(el) {
+  el.style.height = "auto";
+  el.style.height = (el.scrollHeight + 2) + "px";
+}
+function toggleNotes(id) {
+  const el = $("notes-" + id);
+  const open = el.classList.toggle("hidden") === false;
+  const card = $("task-" + id);
+  if (card) card.classList.toggle("open", open);
+  if (open) { const ta = $("notesText-" + id); autoGrow(ta); ta.focus(); }
+}
+async function saveNotes(id) {
+  try {
+    await apiCall(`/api/tasks/${id}/notes`,
+      {method: "POST", body: JSON.stringify({notes: $("notesText-" + id).value})});
+    if (TASKS[id]) TASKS[id].notes = $("notesText-" + id).value;
+    toast("Notes saved.");
+    loadTasks();
+  } catch (e) { $("notesMsg-" + id).textContent = e.message; }
+}
+
+// Generic dictation into any target (reuses the local /api/transcribe).
+let activeRec = null;
+async function dictate(btn, msg, onText) {
+  if (activeRec && activeRec.state === "recording") { activeRec.stop(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    msg.textContent = "Microphone needs HTTPS or localhost."; return;
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  catch (e) { msg.textContent = "Microphone blocked: " + e.message; return; }
+  const chunks = [];
+  const rec = new MediaRecorder(stream);
+  activeRec = rec;
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    btn.textContent = "🎤"; btn.classList.remove("rec");
+    msg.textContent = "Transcribing…";
+    try {
+      const blob = new Blob(chunks, {type: rec.mimeType || "audio/webm"});
+      const r = await fetch("/api/transcribe", {method: "POST",
+        headers: {"Authorization": "Bearer " + TOKEN}, body: blob});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || ("Error " + r.status));
+      onText(d.text, msg);
+    } catch (e) { msg.textContent = e.message; }
+    activeRec = null;
+  };
+  rec.start();
+  btn.textContent = "■"; btn.classList.add("rec");
+  msg.textContent = "● Listening — click ■ to stop.";
+}
+function recordNote(id) {
+  dictate($("noteMic-" + id), $("notesMsg-" + id), (text, msg) => {
+    const ta = $("notesText-" + id);
+    ta.value = (ta.value ? ta.value.trim() + " " : "") + text;
+    autoGrow(ta);
+    msg.textContent = "Heard you — review, then Save notes."; ta.focus();
+  });
+}
+function recordSubtask(id) {
+  dictate($("subMic-" + id), $("subMsg-" + id), (text, msg) => {
+    const inp = $("subInput-" + id);
+    inp.value = text; msg.textContent = "Heard you — press Add."; inp.focus();
+  });
+}
+
+// ---------- subtask checklist ----------
+function checklistOf(id) { return (TASKS[id] && TASKS[id].checklist) || []; }
+function subItemsHtml(id) {
+  const items = checklistOf(id);
+  if (!items.length) return '<div class="dim" style="font-size:12px">No subtasks yet.</div>';
+  return items.map((s, i) => `
+    <label class="subitem${s.done ? " done" : ""}">
+      <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSub(${id}, ${i})">
+      <span>${esc(s.text)}</span>
+      <button class="subdel" onclick="delSub(${id}, ${i})" title="Remove">×</button>
+    </label>`).join("");
+}
+function refreshSubs(id) {
+  const box = $("subitems-" + id); if (box) box.innerHTML = subItemsHtml(id);
+  const items = checklistOf(id);
+  const p = $("prog-" + id);
+  if (p) p.textContent = items.length
+    ? ` ${items.filter(s => s.done).length}/${items.length}` : "";
+  const allDone = items.length > 0 && items.every(s => s.done);
+  const pr = $("subprompt-" + id); if (pr) pr.classList.toggle("hidden", !allDone);
+}
+async function saveChecklist(id) {
+  try {
+    await apiCall(`/api/tasks/${id}/checklist`,
+      {method: "POST", body: JSON.stringify({items: checklistOf(id)})});
+  } catch (e) { toast(e.message, 1); }
+}
+function toggleSub(id, i) {
+  const it = checklistOf(id); it[i].done = !it[i].done;
+  refreshSubs(id); saveChecklist(id);
+}
+function delSub(id, i) {
+  checklistOf(id).splice(i, 1); refreshSubs(id); saveChecklist(id);
+}
+function addSub(id) {
+  const inp = $("subInput-" + id); const text = inp.value.trim(); if (!text) return;
+  checklistOf(id).push({text, done: false}); inp.value = "";
+  refreshSubs(id); saveChecklist(id); inp.focus();
 }
 
 // ---------- inline task editing ----------
@@ -355,7 +1106,11 @@ async function saveEdit(id) {
 async function taskAction(id, action) {
   try {
     const r = await apiCall(`/api/tasks/${id}/${action}`, {method: "POST", body: "{}"});
-    toast(r.message); loadTasks();
+    toast(r.message);
+    // refresh whichever view is showing
+    if (!$("view-calendar").classList.contains("hidden")) refreshCal();
+    else loadTasks();
+    refreshCounts();
   } catch (e) { toast(e.message, 1); }
 }
 
@@ -403,10 +1158,58 @@ function finishRequest(r) {
   $("reqInput").value = "";
   $("reqMsg").textContent = r.message; $("reqMsg").className = r.ok ? "ok" : "err";
   loadTasks();
+  refreshCounts();
 }
 
 // ---------- voice input ----------
 let recorder = null;
+let audioCtx = null, analyser = null, waveRaf = null, waveLevels = [];
+
+// Live loudness waveform: an AnalyserNode taps the mic stream, and each frame
+// we compute RMS (root mean square = average loudness) of the current samples
+// and push it into a rolling history drawn as bars.
+function startWave(stream) {
+  const canvas = $("waveCanvas");
+  canvas.classList.remove("hidden");
+  waveLevels = [];
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  audioCtx.createMediaStreamSource(stream).connect(analyser);
+  const buf = new Uint8Array(analyser.fftSize);
+  const ctx = canvas.getContext("2d");
+  const BARS = 64;
+
+  (function frame() {
+    waveRaf = requestAnimationFrame(frame);
+    analyser.getByteTimeDomainData(buf);          // 128 = silence
+    let sum = 0;
+    for (const v of buf) { const x = (v - 128) / 128; sum += x * x; }
+    waveLevels.push(Math.sqrt(sum / buf.length));
+    if (waveLevels.length > BARS) waveLevels.shift();
+
+    const w = canvas.width = canvas.clientWidth;
+    const h = canvas.height;
+    const mid = h / 2, slot = w / BARS;
+    ctx.clearRect(0, 0, w, h);
+    waveLevels.forEach((level, i) => {
+      // Perceptual scale (square root): speech RMS is a small number, so this
+      // spreads the quiet end out the way real audio meters do.
+      const bar = Math.max(2, Math.min(mid - 2, Math.sqrt(level) * 1.7 * mid));
+      ctx.fillStyle = level > 0.02 ? "#89b4fa" : "#45475a";
+      ctx.fillRect(w - (waveLevels.length - i) * slot + 1, mid - bar,
+                   Math.max(2, slot - 2), bar * 2);
+    });
+  })();
+}
+function stopWave() {
+  if (waveRaf) cancelAnimationFrame(waveRaf);
+  waveRaf = null;
+  if (audioCtx) { audioCtx.close(); audioCtx = null; }
+  analyser = null;
+  $("waveCanvas").classList.add("hidden");
+}
+
 async function toggleMic() {
   const btn = $("micBtn");
   if (recorder && recorder.state === "recording") {   // second click = stop
@@ -429,6 +1232,7 @@ async function toggleMic() {
   recorder = new MediaRecorder(stream);
   recorder.ondataavailable = e => chunks.push(e.data);
   recorder.onstop = async () => {
+    stopWave();
     stream.getTracks().forEach(t => t.stop());        // release the mic
     btn.textContent = "🎤"; btn.classList.remove("rec");
     $("reqMsg").textContent = "Transcribing…"; $("reqMsg").className = "dim";
@@ -449,6 +1253,7 @@ async function toggleMic() {
     }
   };
   recorder.start();
+  startWave(stream);
   btn.textContent = "■"; btn.classList.add("rec");
   $("reqMsg").textContent = "Recording — click the button again to stop.";
   $("reqMsg").className = "dim";

@@ -14,6 +14,7 @@ config.yaml
 
 # Project handover notes — personal info, stays local.
 voice_assistant_handover.md
+voice_assistant_handover.html
 
 # Project journey / LinkedIn draft material — stays local.
 PROJECT_JOURNEY.md

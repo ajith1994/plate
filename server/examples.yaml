@@ -36,5 +36,15 @@
 - input: "I have to apply for at least 5 jobs by the end of today"
   output: {intent: create_task, title: "Apply for at least 5 jobs", due_at: "<TODAY>T18:00:00<TZ>", confidence: high}
 
+# Bare imperative commands — no "remind me" needed:
+- input: "Call Alex"
+  output: {intent: create_task, title: "Call Alex", due_at: null, confidence: high}
+
+- input: "Delete incorrect ddr"
+  output: {intent: create_task, title: "Delete incorrect ddr", due_at: null, confidence: medium}
+
+- input: "email the report by 4"
+  output: {intent: create_reminder, title: "Email the report", due_at: "<TODAY>T16:00:00<TZ>", confidence: high}
+
 - input: "purple monkey dishwasher seven"
   output: {intent: unknown, question: "Sorry, I didn't understand that — could you rephrase?", confidence: low}

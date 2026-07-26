@@ -170,8 +170,30 @@ class Database:
             (title, self._to_dt(due_at), task_id),
         )
 
+    def set_priority(self, task_id: int, priority: str) -> None:
+        self._run("UPDATE tasks SET priority = %s, updated_at = now() WHERE id = %s",
+                  (priority, task_id))
+
+    def set_notes(self, task_id: int, notes: str) -> None:
+        self._run("UPDATE tasks SET notes = %s, updated_at = now() WHERE id = %s",
+                  (notes, task_id))
+
+    def set_checklist(self, task_id: int, items: list) -> None:
+        self._run("UPDATE tasks SET checklist = %s, updated_at = now() WHERE id = %s",
+                  (Json(items), task_id))
+
     def complete_task(self, task_id: int) -> None:
         self.set_status(task_id, "done")
+
+    def reopen_task(self, task_id: int) -> None:
+        """Bring a done/dismissed task back to 'open' and reset its reminder
+        counters so a still-future due time gets a fresh round of reminders."""
+        self._run(
+            """UPDATE tasks SET status = 'open',
+                   last_reminded_at = NULL, reminded_count = 0, updated_at = now()
+               WHERE id = %s""",
+            (task_id,),
+        )
 
     def snooze_task(self, task_id: int, new_due_at) -> None:
         """Push the due time back and reset the re-remind counters so the
@@ -230,6 +252,16 @@ class Database:
         if not words:
             return []
         return self._run(sql, (user_id, [f"%{w}%" for w in words], limit), fetch="all")
+
+    def tasks_between(self, user_id: int, start, end) -> list[dict]:
+        """All of a user's tasks (any status) with a due time in [start, end)
+        — feeds the calendar view."""
+        return self._run(
+            """SELECT * FROM tasks
+               WHERE user_id = %s AND due_at >= %s AND due_at < %s
+               ORDER BY due_at""",
+            (user_id, self._to_dt(start), self._to_dt(end)), fetch="all",
+        )
 
     def pending_confirmations_older_than(self, seconds: int) -> list[dict]:
         """All users' tasks still waiting on a confirmation past the timeout."""
@@ -331,6 +363,11 @@ class Database:
 
     def count_examples(self) -> int:
         return self._run("SELECT count(*) AS n FROM examples", fetch="one")["n"]
+
+    def shared_example_inputs(self) -> set[str]:
+        rows = self._run("SELECT input FROM examples WHERE user_id IS NULL",
+                         fetch="all")
+        return {r["input"] for r in rows}
 
     def add_example(self, user_id: int | None, input_text: str,
                     output: dict, embedding: list[float]) -> int:

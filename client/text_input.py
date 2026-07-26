@@ -6,12 +6,14 @@ to the UI thread via the `post` callback provided by main.py.
 
 Text flow:  input -> thinking -> (confirm: Enter = yes, edit line = refine,
 Esc = no) -> done.
-Voice flow: hold the push-to-talk key -> "Recording…" -> release ->
-"Transcribing…" -> the heard text lands in the entry for review -> Enter
-sends it through the same confirm flow (tagged source="voice").
+Voice flow: hold the push-to-talk key -> "Recording…" with a LIVE WAVEFORM
+(so you can see it is listening) -> release -> "Transcribing…" -> the heard
+text lands in the entry for review -> Enter sends it through the same confirm
+flow (tagged source="voice").
 """
 
 import logging
+import math
 import threading
 import tkinter as tk
 
@@ -29,6 +31,9 @@ ERROR = "#f38ba8"
 OK = "#a6e3a1"
 
 WIDTH = 560
+WAVE_HEIGHT = 34
+WAVE_INTERVAL_MS = 50      # redraw rate while recording
+WAVE_BARS = 48
 
 
 class TextPopup:
@@ -41,6 +46,8 @@ class TextPopup:
         self._hide_job = None
         self._editable_original: str | None = None
         self._source = "text"     # "voice" after a transcription fills the entry
+        self._levels_fn = None    # callable returning recent loudness levels
+        self._wave_job = None
 
     # ---------- window ----------
 
@@ -59,6 +66,11 @@ class TextPopup:
         self.entry = tk.Entry(win, font=("Segoe UI", 14), bg=FIELD, fg=FG,
                               insertbackground=FG, relief="flat", width=44)
         self.entry.pack(fill="x", ipady=6)
+
+        # Waveform canvas: packed only while recording (see show_recording).
+        self.wave = tk.Canvas(win, height=WAVE_HEIGHT, bg=FIELD,
+                              highlightthickness=0, bd=0)
+
         self.status = tk.Label(win, text="Type a request — Enter to send, Esc to close",
                                font=("Segoe UI", 9), bg=BG, fg=DIM,
                                anchor="w", justify="left", wraplength=WIDTH - 30)
@@ -72,6 +84,7 @@ class TextPopup:
 
     def hide(self) -> None:
         self._cancel_autohide()
+        self._stop_wave()
         if self.win is not None:
             self.win.destroy()
             self.win = None
@@ -84,15 +97,22 @@ class TextPopup:
         """Don't let a recording trample an open confirmation."""
         return self.pending is None
 
-    def show_recording(self) -> None:
+    def show_recording(self, levels_fn=None) -> None:
+        """Recording state. `levels_fn` returns the recent loudness readings
+        (0.0–1.0, oldest first) — when given, a live waveform is drawn."""
         self.show()
         self._cancel_autohide()
         self.entry.config(state="disabled")
         self.status.config(text="● Recording — release the key when done.", fg=ERROR)
+        self._levels_fn = levels_fn
+        if levels_fn is not None:
+            self.wave.pack(fill="x", pady=(6, 0))
+            self._draw_wave()
 
     def show_transcribing(self) -> None:
         if self.win is None:
             return
+        self._stop_wave()
         self.status.config(text="Transcribing…", fg=DIM)
 
     def fill_with_transcript(self, text: str) -> None:
@@ -100,6 +120,7 @@ class TextPopup:
         presses Enter to send (or edits first, or Esc to drop it)."""
         if self.win is None:
             return
+        self._stop_wave()
         self.entry.config(state="normal")
         self.entry.delete(0, "end")
         self.entry.insert(0, text)
@@ -111,9 +132,47 @@ class TextPopup:
     def show_note(self, message: str, error: bool = False) -> None:
         """Transient info like 'too short' or a transcription error."""
         self.show()
+        self._stop_wave()
         self.entry.config(state="normal")
         self.status.config(text=message, fg=ERROR if error else DIM)
         self._hide_job = self.win.after(3000, self.hide)
+
+    # ---------- waveform ----------
+
+    def _draw_wave(self) -> None:
+        """Redraw the level bars, then schedule the next frame. Runs on the UI
+        thread; reads levels the audio thread appended (deque = thread-safe)."""
+        if self.win is None or self._levels_fn is None:
+            return
+        levels = self._levels_fn()[-WAVE_BARS:]
+        c = self.wave
+        c.delete("all")
+        width = c.winfo_width() or (WIDTH - 28)
+        mid = WAVE_HEIGHT / 2
+        slot = width / WAVE_BARS
+        for i, level in enumerate(levels):
+            # Perceptual scale: RMS of speech is a small number (~0.02–0.2),
+            # so a square root spreads the quiet end out — the way audio
+            # meters do it — instead of leaving normal talking near zero.
+            h = max(2.0, min(mid - 2, math.sqrt(level) * 1.7 * mid))
+            x = width - (len(levels) - i) * slot + slot / 2
+            colour = ACCENT if level > 0.02 else "#45475a"   # dim when silent
+            c.create_line(x, mid - h, x, mid + h, fill=colour, width=max(2, int(slot - 2)))
+        if not levels:
+            c.create_line(0, mid, width, mid, fill="#45475a", width=2)
+        self._wave_job = self.win.after(WAVE_INTERVAL_MS, self._draw_wave)
+
+    def _stop_wave(self) -> None:
+        if self._wave_job is not None and self.win is not None:
+            self.win.after_cancel(self._wave_job)
+        self._wave_job = None
+        self._levels_fn = None
+        if self.win is not None:
+            try:
+                self.wave.delete("all")
+                self.wave.pack_forget()
+            except tk.TclError:
+                pass
 
     # ---------- events ----------
 
@@ -209,6 +268,7 @@ class TextPopup:
     def _show_final(self, result: dict) -> None:
         if self.win is None:
             return
+        self._stop_wave()
         self.status.config(text=result.get("message") or "Done.",
                            fg=FG if result.get("ok") else ERROR)
         self.entry.config(state="normal")
