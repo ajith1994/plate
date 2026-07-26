@@ -31,9 +31,9 @@ ERROR = "#f38ba8"
 OK = "#a6e3a1"
 
 WIDTH = 560
-WAVE_HEIGHT = 34
+WAVE_HEIGHT = 30
 WAVE_INTERVAL_MS = 50      # redraw rate while recording
-WAVE_BARS = 48
+WAVE_BARS = 76             # more, thinner bars = a finer, less blocky waveform
 
 
 class TextPopup:
@@ -157,7 +157,7 @@ class TextPopup:
             h = max(2.0, min(mid - 2, math.sqrt(level) * 1.7 * mid))
             x = width - (len(levels) - i) * slot + slot / 2
             colour = ACCENT if level > 0.02 else "#45475a"   # dim when silent
-            c.create_line(x, mid - h, x, mid + h, fill=colour, width=max(2, int(slot - 2)))
+            c.create_line(x, mid - h, x, mid + h, fill=colour, width=max(1, int(slot * 0.4)))
         if not levels:
             c.create_line(0, mid, width, mid, fill="#45475a", width=2)
         self._wave_job = self.win.after(WAVE_INTERVAL_MS, self._draw_wave)

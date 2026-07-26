@@ -39,6 +39,7 @@
   .main { flex: 1; min-width: 0; padding: 20px 24px 60px; }
   /* each view keeps a width that suits its content, instead of one global cap */
   .view { max-width: 1000px; }
+  #view-tasks { max-width: 1240px; }
   #view-calendar { max-width: 1400px; }
   #view-review, #view-settings { max-width: 860px; }
   #view-admin { max-width: 720px; }
@@ -193,7 +194,7 @@
   pre { background: var(--field); border-radius: 8px; padding: 10px;
         overflow-x: auto; font-size: 12.5px; margin: 8px 0 0; white-space: pre-wrap; }
   #micBtn.rec { background: var(--err); color: #11111b; font-weight: 700; }
-  #waveCanvas { width: 100%; height: 40px; margin-top: 8px; background: var(--field);
+  #waveCanvas { width: 100%; height: 32px; margin-top: 8px; background: var(--field);
                 border-radius: 8px; display: block; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
            background: var(--field); border: 1px solid var(--accent);
@@ -247,7 +248,7 @@
           <button id="micBtn" onclick="toggleMic()" title="Voice input">🎤</button>
           <button class="primary" onclick="sendRequest()">Send</button>
         </div>
-        <canvas id="waveCanvas" class="hidden" height="40"></canvas>
+        <canvas id="waveCanvas" class="hidden" height="32"></canvas>
         <div id="pendingBox" class="hidden">
           <p id="pendingPreview" style="color:var(--accent);margin:10px 0 6px"></p>
           <div class="row">
@@ -1178,7 +1179,7 @@ function startWave(stream) {
   audioCtx.createMediaStreamSource(stream).connect(analyser);
   const buf = new Uint8Array(analyser.fftSize);
   const ctx = canvas.getContext("2d");
-  const BARS = 64;
+  const BARS = 96;   // more, thinner bars = a finer, less blocky waveform
 
   (function frame() {
     waveRaf = requestAnimationFrame(frame);
@@ -1195,10 +1196,11 @@ function startWave(stream) {
     waveLevels.forEach((level, i) => {
       // Perceptual scale (square root): speech RMS is a small number, so this
       // spreads the quiet end out the way real audio meters do.
-      const bar = Math.max(2, Math.min(mid - 2, Math.sqrt(level) * 1.7 * mid));
+      const bar = Math.max(1, Math.min(mid - 2, Math.sqrt(level) * 1.6 * mid));
+      const bw = Math.max(1.5, slot * 0.4);          // thin bar, wide gap
+      const x = w - (waveLevels.length - i) * slot + (slot - bw) / 2;
       ctx.fillStyle = level > 0.02 ? "#89b4fa" : "#45475a";
-      ctx.fillRect(w - (waveLevels.length - i) * slot + 1, mid - bar,
-                   Math.max(2, slot - 2), bar * 2);
+      ctx.fillRect(x, mid - bar, bw, bar * 2);
     });
   })();
 }

@@ -19,6 +19,9 @@ voice_assistant_handover.html
 # Project journey / LinkedIn draft material — stays local.
 PROJECT_JOURNEY.md
 
+# Marketing assets (LinkedIn hero card etc.) — not part of the app.
+plate-linkedin.*
+
 # Logs
 *.log
 logs/
