@@ -23,7 +23,8 @@ Adding a capability = one handler function + one line in the handler table + a f
 Prerequisites: Windows/Linux/macOS, Python 3.10+, [Docker](https://docs.docker.com/desktop/) (for PostgreSQL), [Ollama](https://ollama.com) with a small instruct model:
 
 ```
-ollama pull qwen3:8b        # or any fast 4B–8B instruct model
+ollama pull qwen3:8b            # or any fast 4B–8B instruct model
+ollama pull nomic-embed-text    # embeddings for the learning/retrieval feature
 ```
 
 Then:
@@ -146,36 +147,40 @@ pytest
 
 ```
 server/
-  main.py          entry point: API + scheduler
+  main.py          entry point: wires services, starts scheduler + API
   api.py           HTTP endpoints (FastAPI); token auth
   core.py          handle_request(text, source) — the one door for all inputs
-  brain.py         LLM call with schema-constrained JSON output
+  brain.py         LLM parsing (schema-constrained JSON) + example retrieval/learning
   confirm.py       confirmation gate (confirm / edit / cancel)
   dispatcher.py    intent -> handler table
   handlers/        one file per capability area
   db.py            ALL database access (multi-user)
   messages.py      ALL user-facing text (server composes, clients display)
   scheduler.py     background jobs -> notifications outbox
+  prefs.py         per-user settings: defaults, validation, notify-window logic
+  stt.py           faster-whisper wrapper (local speech-to-text)
   create_user.py   CLI: add a user, print their token
   static/          the web UI (single HTML page, no build step)
-  schema.sql       tables (applied automatically)
+  schema.sql       tables + idempotent ALTER upgrades (applied automatically)
   examples.yaml    few-shot examples = personalization + regression tests
 client/
-  main.py          entry point: tray, hotkey, notification polling
+  main.py          entry point: tray, hotkeys, notification polling
   api_client.py    the only file that talks to the server
-  text_input.py    the popup (tkinter)
+  text_input.py    the popup (tkinter) with the recording waveform
+  audio.py         push-to-talk capture + loudness metering
   notify.py        toasts (Windows-specific bits isolated here)
-tests/             regression tests
-docker-compose.yml PostgreSQL 16
+tests/             test_api.py (offline, fakes) + test_brain.py (needs Ollama)
+scripts/           start / stop / restart server, start client (see below)
+assets/            app icon + architecture diagram
+docker-compose.yml PostgreSQL 16 + pgvector
 ```
 
 ## Roadmap
 
-- **Done:** typed pipeline, confirmation gate with edit-and-confirm, client-server split, multi-user, web UI (tasks, filters, training review, per-user settings, user admin), voice input in the web UI (browser recording + server-side Whisper), follow-up loop (due reminders with repeats, nudges with backoff, per-user quiet hours), startup scripts
-- **Done (cont.):** push-to-talk in the tray client (hold Ctrl+Space, speak, release)
+- **Done:** typed pipeline; confirmation gate with edit-and-confirm; client-server split; multi-user; voice everywhere (web mic + push-to-talk, with a live loudness waveform, all transcribed locally); the follow-up loop (due reminders with repeats, dateless nudges with backoff, per-user quiet hours) delivered per-device (tray toasts + browser notifications); retrieval-based learning (pgvector example library that grows from your corrections)
+- **Done — web UI:** left-rail app shell with live counts; Tasks with filters, inline edit, color-coded priority, expandable notes and subtask checklists (type or dictate), reopen for closed tasks; Outlook-style week calendar + month view with click-a-slot quick-add; training review; per-user settings; user admin with a restart-server button; startup scripts
 - **Next:** spoken replies (TTS)
-- **Later:** fuzzy matching upgrades (pg_trgm), recurring tasks
-- **Ideas:** Telegram bot, Obsidian sync, recurring tasks, phone-friendly web polish
+- **Later / ideas:** fuzzy matching upgrades (pg_trgm), recurring tasks, per-subtask due dates, Telegram bot, Obsidian sync
 
 ## Run at Windows startup
 
@@ -202,7 +207,7 @@ Both the server's database check and its Ollama check fail fast at startup with 
 
 ## Privacy & security
 
-The language model, transcription (Phase 2), and storage run on your server. Clients talk to it over your private network — with Tailscale, traffic is end-to-end encrypted and nothing is exposed to the public internet. Don't port-forward the server to the open internet: the token auth here is designed for a private network, not for hostile traffic.
+The language model, transcription, and storage all run on your server. Clients talk to it over your private network — with Tailscale, traffic is end-to-end encrypted and nothing is exposed to the public internet. Don't port-forward the server to the open internet: the token auth here is designed for a private network, not for hostile traffic.
 
 ## License
 
