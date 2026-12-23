@@ -46,7 +46,7 @@ import core
 import prefs
 from confirm import PendingConfirmation, parse_editable, to_editable
 from db import TASK_FILTERS
-from models import Context
+from models import BrainError, Context
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -104,7 +104,10 @@ def health():
 @app.post("/api/requests")
 def submit_request(body: RequestIn, authorization: str | None = Header(None)):
     user = _user(authorization)
-    outcome = core.handle_request(body.text, body.source, brain, _ctx(user))
+    try:
+        outcome = core.handle_request(body.text, body.source, brain, _ctx(user))
+    except BrainError as e:
+        raise HTTPException(503, str(e))
     if isinstance(outcome, PendingConfirmation):
         _purge_stale_pending()
         pid = uuid.uuid4().hex

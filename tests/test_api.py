@@ -517,7 +517,7 @@ def test_nudges_backoff_and_toggle():
 def test_learn_guard_against_unspoken_entities():
     from brain import introduces_new_entities
     # User replaced "the client" with a name never spoken -> must NOT learn.
-    assert introduces_new_entities("call the client at 2", "Call Riccardo")
+    assert introduces_new_entities("call the client at 2", "Call Marco")
     # All corrected words were actually spoken -> safe to learn.
     assert not introduces_new_entities(
         "I have to apply for at least 5 jobs by the end of today",

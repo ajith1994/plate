@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 
+class BrainError(Exception):
+    """The language model can't be used right now. The text is shown to the user."""
+
+
 @dataclass
 class Context:
     """Bundle of shared services + the requesting user, given to every handler."""

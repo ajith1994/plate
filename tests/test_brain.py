@@ -1,9 +1,8 @@
 """Regression test: replays every examples.yaml entry through the brain and
 checks the model's answer.
 
-This is an INTEGRATION test — it needs Ollama running locally with the model
-from your server config. If Ollama is unreachable the tests skip rather than
-fail.
+This is an INTEGRATION test — it needs the model from your server config to be
+running (in Ollama or llama.cpp). If it isn't, the tests skip rather than fail.
 
 Run from the repo root:  pytest
 """
@@ -20,7 +19,8 @@ import yaml
 SERVER_DIR = Path(__file__).resolve().parents[1] / "server"
 sys.path.insert(0, str(SERVER_DIR))  # make server modules importable
 
-from brain import Brain, resolve_placeholders  # noqa: E402
+from brain import Brain, resolve_placeholders, roll_past_due  # noqa: E402
+from models import BrainError  # noqa: E402
 
 # Use the real config if present, otherwise the example (works anywhere).
 _cfg_path = SERVER_DIR / "config.yaml"
@@ -36,9 +36,9 @@ EXAMPLES = yaml.safe_load((SERVER_DIR / "examples.yaml").read_text(encoding="utf
 def brain():
     b = Brain(CFG, examples_path=SERVER_DIR / "examples.yaml")
     try:
-        b.client.list()  # ping Ollama
-    except Exception:
-        pytest.skip("Ollama is not reachable — start it and re-run.")
+        b.check()
+    except BrainError as e:
+        pytest.skip(str(e))
     return b
 
 
@@ -46,6 +46,8 @@ def brain():
                          ids=[e["input"][:40] for e in EXAMPLES])
 def test_example(brain, example):
     expected = json.loads(resolve_placeholders(json.dumps(example["output"]), TZ))
+    # parse() moves times that already passed to tomorrow; expect the same.
+    expected = roll_past_due(expected, example["input"], TZ)
     actual = brain.parse(example["input"])
 
     assert actual["intent"] == expected["intent"], \

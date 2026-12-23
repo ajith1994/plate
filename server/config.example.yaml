@@ -6,9 +6,17 @@ server:
   host: "0.0.0.0"                   # listen on all interfaces (Tailscale included)
   port: 8765
 
+startup:
+  # At login the server may start before Docker/Ollama finish booting. It keeps
+  # retrying for this long before it stops (database) or warns you (language model).
+  dependency_attempts: 40           # 40 x 3s ~= 2 minutes before giving up
+  dependency_retry_seconds: 3
+
 llm:
+  backend: "ollama"                 # what runs the chat model: "ollama" or "llamacpp"
   model: "qwen3:8b"                 # any instruct model pulled into Ollama
-  ollama_url: "http://localhost:11434"
+  # llamacpp_url: "http://127.0.0.1:8082"   # only for backend "llamacpp" (llama-server)
+  ollama_url: "http://localhost:11434"      # always used for embeddings
   embed_model: "nomic-embed-text"   # for example retrieval: ollama pull nomic-embed-text
   examples_k: 6                     # how many similar examples to send per request
 

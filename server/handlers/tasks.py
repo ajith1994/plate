@@ -22,9 +22,16 @@ def create_task(parsed: dict, ctx: Context) -> Result:
     return Result(message=ctx.notify.msg_added(parsed), task_id=task_id)
 
 
-def _find_one(reference: str | None, ctx: Context) -> tuple[dict | None, Result | None]:
+def find_one(parsed: dict, ctx: Context) -> tuple[dict | None, Result | None]:
     """Resolve a spoken/typed reference ("the certificates thing") to one task.
     Returns (task, None) on success or (None, error Result) otherwise."""
+    reference = parsed.get("task_reference") or parsed.get("title")
+    # The user already confirmed one exact task: use that, don't search again.
+    if parsed.get("_target_id") is not None:
+        task = ctx.db.get_task(parsed["_target_id"])
+        if task and task["status"] in ("open", "snoozed"):
+            return task, None
+        return None, Result(message=ctx.notify.msg_not_found(reference), ok=False)
     if not reference:
         return None, Result(message=ctx.notify.msg_unknown(), ok=False)
     matches = ctx.db.find_open_tasks_by_reference(ctx.user["id"], reference)
@@ -35,9 +42,14 @@ def _find_one(reference: str | None, ctx: Context) -> tuple[dict | None, Result 
     return matches[0], None
 
 
+def default_snooze(ctx: Context) -> str:
+    """One hour from now, for a snooze that names no time."""
+    now = datetime.now(ZoneInfo(ctx.config["timezone"]))
+    return (now + timedelta(hours=1)).replace(microsecond=0).isoformat()
+
+
 def complete_task(parsed: dict, ctx: Context) -> Result:
-    reference = parsed.get("task_reference") or parsed.get("title")
-    task, error = _find_one(reference, ctx)
+    task, error = find_one(parsed, ctx)
     if error:
         return error
     ctx.db.complete_task(task["id"])
@@ -46,15 +58,11 @@ def complete_task(parsed: dict, ctx: Context) -> Result:
 
 
 def snooze_task(parsed: dict, ctx: Context) -> Result:
-    reference = parsed.get("task_reference") or parsed.get("title")
-    task, error = _find_one(reference, ctx)
+    task, error = find_one(parsed, ctx)
     if error:
         return error
-    # For snooze the brain puts the NEW time in due_at; default to +1 hour.
-    new_due_at = parsed.get("due_at")
-    if new_due_at is None:
-        tz = ZoneInfo(ctx.config["timezone"])
-        new_due_at = datetime.now(tz) + timedelta(hours=1)
+    # For snooze the brain puts the NEW time in due_at.
+    new_due_at = parsed.get("due_at") or default_snooze(ctx)
     ctx.db.snooze_task(task["id"], new_due_at)
     ctx.db.log_event(task["id"], "snoozed", public(parsed))
     return Result(message=ctx.notify.msg_snoozed(task, new_due_at), task_id=task["id"])

@@ -3,6 +3,8 @@ before acting. Toggleable via config (confirmation.mode).
 
 Rules:
 - query_tasks and unknown skip the gate (reading data is harmless).
+- complete/snooze look the task up BEFORE asking, so the question names the real
+  task, and that exact task is the one changed.
 - create_* requests are saved IMMEDIATELY with status pending_confirmation —
   input is never lost, even if the user walks away. The scheduler
   auto-confirms them after the configured timeout.
@@ -21,6 +23,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from dispatcher import dispatch
+from handlers.tasks import default_snooze, find_one
 from models import Context, Result, public
 
 log = logging.getLogger(__name__)
@@ -145,6 +148,14 @@ def gate(parsed: dict, ctx: Context) -> Result | PendingConfirmation:
         ctx.db.log_event(task_id, "created", public(parsed))
         parsed["_task_id"] = task_id  # tells the handler not to insert again
         editable = to_editable(parsed, ZoneInfo(ctx.config["timezone"]))
+    else:
+        task, error = find_one(parsed, ctx)
+        if error:
+            return error
+        parsed["_target_id"] = task["id"]
+        parsed["title"] = task["title"]   # shown in the question
+        if intent == "snooze_task":
+            parsed["due_at"] = parsed.get("due_at") or default_snooze(ctx)
 
     return PendingConfirmation(
         parsed=parsed, ctx=ctx, preview=ctx.notify.msg_preview(parsed),

@@ -416,10 +416,18 @@ function copyText(s) { navigator.clipboard.writeText(s).then(() => toast("Copied
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
 function escAttr(s) { return esc(s).replace(/"/g, "&quot;"); }
 
+// Base path for all requests. Works whether Plate is served at the domain
+// root (http://localhost:8765/) or behind a path mount that strips its prefix
+// before proxying (e.g. `tailscale serve --set-path /plate`). Derived from the
+// page's own URL, so nothing is hard-coded.
+const BASE = location.pathname.endsWith("/") ? location.pathname
+                                             : location.pathname + "/";
+function apiURL(p) { return BASE + p.replace(/^\//, ""); }
+
 async function apiCall(path, opts = {}) {
   opts.headers = Object.assign({"Authorization": "Bearer " + TOKEN,
                                 "Content-Type": "application/json"}, opts.headers);
-  const r = await fetch(path, opts);
+  const r = await fetch(apiURL(path), opts);
   if (r.status === 401) { logout(); throw new Error("Signed out — token invalid"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || ("Error " + r.status));
@@ -490,7 +498,7 @@ async function restartServer() {
   const timer = setInterval(async () => {
     tries++;
     try {
-      const res = await fetch("/api/health", {cache: "no-store"});
+      const res = await fetch(apiURL("/api/health"), {cache: "no-store"});
       if (res.ok) { clearInterval(timer); location.reload(); return; }
     } catch (e) { /* still down */ }
     if (tries > 40) {   // ~80 s
@@ -1011,7 +1019,7 @@ async function dictate(btn, msg, onText) {
     msg.textContent = "Transcribing…";
     try {
       const blob = new Blob(chunks, {type: rec.mimeType || "audio/webm"});
-      const r = await fetch("/api/transcribe", {method: "POST",
+      const r = await fetch(apiURL("/api/transcribe"), {method: "POST",
         headers: {"Authorization": "Bearer " + TOKEN}, body: blob});
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || ("Error " + r.status));
@@ -1240,7 +1248,7 @@ async function toggleMic() {
     $("reqMsg").textContent = "Transcribing…"; $("reqMsg").className = "dim";
     try {
       const blob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
-      const r = await fetch("/api/transcribe", {
+      const r = await fetch(apiURL("/api/transcribe"), {
         method: "POST",
         headers: {"Authorization": "Bearer " + TOKEN},
         body: blob,
@@ -1318,6 +1326,9 @@ async function createUser() {
 
 // ---------- start ----------
 (async () => {
+  // point the favicon at the current mount (works under /plate too)
+  const fav = document.querySelector('link[rel="icon"]');
+  if (fav) fav.href = apiURL("favicon.svg");
   if (TOKEN) {
     try { boot(await apiCall("/api/me")); return; } catch (e) { /* fall through */ }
   }

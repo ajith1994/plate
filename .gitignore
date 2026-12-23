@@ -22,6 +22,9 @@ PROJECT_JOURNEY.md
 # Marketing assets (LinkedIn hero card etc.) — not part of the app.
 plate-linkedin.*
 
+# Tailnet launcher page — personal, not part of Plate.
+tailnet-home/
+
 # Logs
 *.log
 logs/

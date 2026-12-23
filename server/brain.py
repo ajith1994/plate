@@ -1,7 +1,8 @@
-"""The brain: turns free text into structured JSON via a local LLM (Ollama).
+"""The brain: turns free text into structured JSON via a local LLM.
 
-Ollama's "structured outputs" feature constrains generation to the JSON schema
-below, so the reply is always valid JSON — no parsing failures possible.
+The LLM runs on llama.cpp or Ollama (llm.backend in config.yaml). Embeddings
+always come from Ollama. Both offer "structured outputs", which constrain
+generation to the JSON schema below, so the reply is valid JSON.
 
 Few-shot examples teach the model your phrasing. Two modes:
 
@@ -22,12 +23,15 @@ Few-shot examples teach the model your phrasing. Two modes:
 import json
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import yaml
 from ollama import Client
+
+from models import BrainError
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +50,10 @@ def introduces_new_entities(input_text: str, title: str | None) -> bool:
     """True when the corrected title contains significant words the user
     never actually said — the fingerprint of instance-specific knowledge.
 
-    Example: spoken "call the client at 2", corrected to "Call Riccardo".
-    "Riccardo" appears nowhere in the input: the user injected outside
+    Example: spoken "call the client at 2", corrected to "Call Marco".
+    "Marco" appears nowhere in the input: the user injected outside
     knowledge (WHICH client), not a parsing fix. Learning it as an example
-    would make the model call every future client Riccardo — so we skip it.
+    would make the model call every future client Marco — so we skip it.
 
     Corrections that only restore or rearrange spoken words ("apply for at
     least 5 jobs" when those words were said) still learn normally. The guard
@@ -63,6 +67,7 @@ def introduces_new_entities(input_text: str, title: str | None) -> bool:
     novel = {w for w in title_words - input_words
              if len(w) >= 3 and w not in _STOPWORDS and not w.isdigit()}
     return bool(novel)
+
 
 # Closed enum: the model physically cannot output an intent outside this list.
 SCHEMA = {
@@ -87,6 +92,35 @@ SCHEMA = {
     "required": ["intent", "title", "due_at", "task_reference",
                  "filter", "question", "confidence"],
 }
+FIELDS = list(SCHEMA["properties"])
+
+
+def all_fields(output: dict) -> dict:
+    """An example's answer with every field present, unused ones as null.
+
+    Examples are stored short, but the model copies their SHAPE: shown answers
+    with fields missing, it fills those fields with leftovers from other
+    examples (once even the title of a different task)."""
+    return {field: output.get(field) for field in FIELDS}
+
+
+def tidy(parsed: dict) -> dict:
+    """Keep only the fields that mean something for this intent."""
+    p = all_fields(parsed)
+    title, reference, due = p["title"], p["task_reference"], p["due_at"]
+    query_filter, question = p["filter"], p["question"]
+    p.update(title=None, task_reference=None, due_at=None, filter=None, question=None)
+    if p["intent"] in ("create_task", "create_reminder"):
+        p.update(title=title or reference, due_at=due)
+    elif p["intent"] == "complete_task":
+        p.update(task_reference=reference or title)
+    elif p["intent"] == "snooze_task":
+        p.update(task_reference=reference or title, due_at=due)
+    elif p["intent"] == "query_tasks":
+        p.update(filter=query_filter)
+    else:
+        p.update(question=question)
+    return p
 
 SYSTEM_PROMPT = """You are the intent parser of a personal task assistant. \
 Convert the user's sentence into JSON matching the given schema. Output ONLY JSON.
@@ -115,6 +149,96 @@ Rules:
 - Only use unknown when the text is truly garbled or meaningless — not merely terse.
 - confidence: high = obvious, medium = plausible guess, low = shaky.
 """
+
+
+# Small models miscount weekdays, so the prompt spells the dates out and the
+# model only has to look them up.
+CALENDAR_DAYS = 10
+
+
+def calendar_block(now: datetime) -> str:
+    """Prompt text listing the next days with their dates, plus one rule
+    about exact times."""
+    lines = []
+    for i in range(CALENDAR_DAYS):
+        day = now.date() + timedelta(days=i)
+        note = (" (today)" if i == 0 else " (tomorrow)" if i == 1
+                else " (next week)" if i >= 7 else "")
+        lines.append(f"- {day:%A}{note} = {day.isoformat()}")
+    return ("\nCalendar (use it for weekday names, never calculate them yourself):\n"
+            + "\n".join(lines)
+            + '\n\nAn exact clock time always wins over words like "evening": '
+              '"at 8 in the evening" -> 20:00.\n')
+
+
+_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+            "six": 6, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30,
+            "forty": 40, "half": 0.5, "half a": 0.5, "half an": 0.5}
+_DURATION = re.compile(
+    r"\b(?P<n>\d+(?:\.\d+)?|half(?: an?)?|"
+    + "|".join(w for w in _NUMBERS if not w.startswith("half")) + r")"
+    r"(?P<half1> and a half)?\s*(?P<unit>hours?|hrs?|h|minutes?|mins?)\b"
+    r"(?P<half2> and a half)?(?: and (?P<extra>\d+) ?min(?:ute)?s?\b)?", re.I)
+# These words mean the user named a moment, so a duration nearby is not the answer.
+_NAMES_A_MOMENT = re.compile(
+    r"\b(today|tomorrow|tonight|morning|noon|afternoon|evening|night|midnight|"
+    r"(mon|tues|wednes|thurs|fri|satur|sun)day|next|until|till|before|after|"
+    r"days?|weeks?|months?|(at|to|by) \d+(?! ?(h|m)))\b|\d:\d\d", re.I)
+
+
+def apply_relative_time(parsed: dict, text: str, now: datetime) -> dict:
+    """Do the clock arithmetic for "in 90 minutes" or "snooze it for an hour".
+
+    Small models get these sums wrong, so the code adds the duration to the
+    current time and overrules the model's answer. Snoozing counts from now,
+    like the Snooze button in the web UI."""
+    intent = parsed.get("intent")
+    if intent not in ("create_reminder", "snooze_task") or _NAMES_A_MOMENT.search(text):
+        return parsed
+    matches = list(_DURATION.finditer(text))
+    if intent == "create_reminder":  # "in an hour", but not "a 30 minute call"
+        matches = [m for m in matches if re.search(r"\bin $", text[:m.start()], re.I)]
+    if not matches:
+        return parsed
+    m = matches[-1]
+    word = m["n"].lower()
+    amount = _NUMBERS[word] if word in _NUMBERS else float(word)
+    if m["half1"] or m["half2"]:
+        amount += 0.5
+    minutes = amount * (60 if m["unit"].lower().startswith("h") else 1) + int(m["extra"] or 0)
+    # Via UTC, so the hour is a real hour even when the clocks change.
+    due = (now.astimezone(timezone.utc) + timedelta(minutes=minutes)).astimezone(now.tzinfo)
+    parsed["due_at"] = due.replace(microsecond=0).isoformat()
+    return parsed
+
+
+# The user named today explicitly, so a passed time must not move to tomorrow.
+_SAYS_TODAY = re.compile(r"\b(today|tonight|this (morning|afternoon|evening))\b", re.I)
+
+
+def roll_past_due(parsed: dict, text: str, tz: ZoneInfo,
+                  now: datetime | None = None) -> dict:
+    """Move a time that already passed earlier today to tomorrow:
+    "remind me at 9", said at 10:15, means 9:00 tomorrow.
+
+    Dates before today are left alone: those are misreadings, and guessing a
+    new date would hide them from the confirmation step."""
+    due = parsed.get("due_at")
+    if not due:
+        return parsed
+    try:
+        dt = datetime.fromisoformat(due)
+    except ValueError:
+        # Unreadable time: drop it, so the confirmation shows "no due date".
+        log.warning("brain: ignoring unreadable due_at %r", due)
+        parsed["due_at"] = None
+        return parsed
+    dt = dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+    now = now or datetime.now(tz)
+    if dt.date() == now.date() and dt <= now and not _SAYS_TODAY.search(text):
+        parsed["due_at"] = (dt + timedelta(days=1)).isoformat()
+        log.info("brain: %s already passed, moved to %s", due, parsed["due_at"])
+    return parsed
 
 
 def resolve_placeholders(text: str, tz: ZoneInfo) -> str:
@@ -163,41 +287,78 @@ class Brain:
         self._url = llm["ollama_url"]
         self.client = Client(host=self._url)
         self.model = llm["model"]
+        # "ollama" (default) or "llamacpp" (a llama-server, OpenAI-style API).
+        self.backend = str(llm.get("backend", "ollama")).lower()
+        if self.backend not in ("ollama", "llamacpp"):
+            raise SystemExit(f"llm.backend must be 'ollama' or 'llamacpp', not {self.backend!r}")
+        self._llama_url = str(llm.get("llamacpp_url", "http://127.0.0.1:8082")).rstrip("/")
         self.embed_model = llm.get("embed_model", "nomic-embed-text")
         self.examples_k = int(llm.get("examples_k", 6))
         self.tz = ZoneInfo(cfg["timezone"])
         self.db = db                     # None (e.g. in tests) = yaml fallback
-        self._retrieval_ok = db is not None
+        self._retrieval_ok = False       # check_embeddings() switches it on
         with open(examples_path, encoding="utf-8") as f:
             self.examples = yaml.safe_load(f) or []
 
     # ---------- startup ----------
 
     def check(self) -> None:
-        """Fail fast at startup with a clear message if Ollama is down or the
-        chat model isn't installed. A missing EMBEDDING model only warns —
-        the brain then falls back to sending all of examples.yaml."""
+        """Raise BrainError, saying what is wrong, unless the chat model is
+        ready. main.py calls this in the background until it passes."""
+        if self.backend == "llamacpp":
+            self._check_llamacpp()
+            return
         try:
-            installed = [m.model for m in self.client.list().models]
+            installed = self._ollama_models()
         except Exception as e:
-            raise SystemExit(
-                f"\nCannot reach Ollama at {self._url}:\n  {e}\n\n"
-                "Is Ollama running? Start it, or install it from https://ollama.com\n"
-            ) from e
-        if self.model not in installed and f"{self.model}:latest" not in installed:
-            raise SystemExit(
-                f"\nModel '{self.model}' is not installed in Ollama.\n"
-                f"Installed models: {', '.join(installed) or '(none)'}\n\n"
-                f"Either download it:            ollama pull {self.model}\n"
-                "or set llm.model in server/config.yaml to one of the installed models.\n"
-            )
-        if self.embed_model not in installed and \
-                f"{self.embed_model}:latest" not in installed:
-            self._retrieval_ok = False
+            raise BrainError(
+                f"Cannot reach Ollama at {self._url} ({e}). Is it running? "
+                "Start it, or install it from https://ollama.com") from e
+        if self.model not in installed:
+            raise BrainError(
+                f"Model '{self.model}' is not installed in Ollama. Either run "
+                f"'ollama pull {self.model}' or set llm.model in server/config.yaml "
+                f"to one of: {', '.join(sorted(installed)) or '(none installed)'}")
+
+    def check_embeddings(self) -> bool:
+        """Switch example retrieval on if the embedding model is there. Without
+        it the brain still works, sending all of examples.yaml instead.
+        Returns False only when Ollama can't be reached (worth retrying)."""
+        if self.db is None:
+            return True
+        try:
+            installed = self._ollama_models()
+        except Exception:
+            return False
+        self._retrieval_ok = self.embed_model in installed
+        if not self._retrieval_ok:
             log.warning(
                 "Embedding model %r not installed — example retrieval disabled, "
                 "falling back to all of examples.yaml. Enable with: ollama pull %s",
                 self.embed_model, self.embed_model)
+        return True
+
+    def _ollama_models(self) -> set[str]:
+        """Installed model names, with and without the ':latest' suffix."""
+        names = {m.model for m in self.client.list().models}
+        return names | {n.removesuffix(":latest") for n in names}
+
+    def _check_llamacpp(self) -> None:
+        """The llama.cpp server must be up with its model loaded. A different
+        model than the configured one only warns: it still works."""
+        try:
+            # 503 here means "still loading"; main.py tries again.
+            httpx.get(f"{self._llama_url}/health", timeout=5).raise_for_status()
+            reply = httpx.get(f"{self._llama_url}/v1/models", timeout=5)
+            reply.raise_for_status()
+            serving = [m["id"] for m in reply.json()["data"]]
+        except Exception as e:
+            raise BrainError(
+                f"The llama.cpp server at {self._llama_url} is not ready ({e}). "
+                "Is it running? If it runs in Docker, check with: docker ps -a") from e
+        if self.model not in serving:
+            log.warning("llama.cpp serves %s, but config.yaml names %r. Using what it serves.",
+                        ", ".join(serving) or "(no model)", self.model)
 
     def seed_examples(self) -> None:
         """Import examples.yaml entries into the examples table as shared
@@ -275,30 +436,69 @@ class Brain:
             now=now.strftime("%Y-%m-%d %H:%M"),
             weekday=now.strftime("%A"),
             tz=self.tz.key,
-        )
+        ) + calendar_block(now)
         messages = [{"role": "system", "content": system}]
         # Few-shot: each example becomes a fake user/assistant exchange the
         # model imitates. This is how the assistant learns your phrasing.
         for ex in examples:
-            expected = resolve_placeholders(json.dumps(ex["output"]), self.tz)
+            expected = resolve_placeholders(json.dumps(all_fields(ex["output"])), self.tz)
             messages.append({"role": "user", "content": ex["input"]})
             messages.append({"role": "assistant", "content": expected})
         messages.append({"role": "user", "content": text})
         return messages
 
     def parse(self, text: str, user_id: int | None = None) -> dict:
-        """Free text in, dict like {"intent": ..., "title": ..., ...} out."""
+        """Free text in, dict like {"intent": ..., "title": ..., ...} out.
+        Raises BrainError when the model can't be reached or answers nonsense."""
         examples = self._relevant_examples(text, user_id)
+        messages = self._messages(text, examples)
+        try:
+            content = (self._chat_llamacpp(messages) if self.backend == "llamacpp"
+                       else self._chat_ollama(messages))
+        except Exception as e:
+            log.error("brain: the language model did not answer: %r", e)
+            raise BrainError(
+                "The language model isn't answering, so nothing was saved. You can "
+                "still add tasks by clicking a slot in the Calendar.") from e
+        # Some models (e.g. Qwen 3) may emit a <think>...</think> block first.
+        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
+        try:
+            parsed = tidy(json.loads(content))
+        except (ValueError, AttributeError) as e:
+            log.error("brain: unusable reply to %r: %r", text, content[:500])
+            raise BrainError("The language model gave an unusable answer, so nothing "
+                             "was saved. Try rephrasing.") from e
+        parsed = apply_relative_time(parsed, text, datetime.now(self.tz))
+        parsed = roll_past_due(parsed, text, self.tz)
+        log.info("brain: %r -> %s (examples: %d)", text, parsed, len(examples))
+        return parsed
+
+    def _chat_ollama(self, messages: list[dict]) -> str:
         response = self.client.chat(
             model=self.model,
-            messages=self._messages(text, examples),
+            messages=messages,
             format=SCHEMA,                    # structured outputs: forces valid JSON
             options={"temperature": 0},       # deterministic parsing, no creativity
             keep_alive="30m",                 # keep model loaded so replies feel instant
         )
-        content = response.message.content
-        # Some models (e.g. Qwen 3) may emit a <think>...</think> block first.
-        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-        parsed = json.loads(content)
-        log.info("brain: %r -> %s (examples: %d)", text, parsed, len(examples))
-        return parsed
+        return response.message.content
+
+    def _chat_llamacpp(self, messages: list[dict]) -> str:
+        response = httpx.post(
+            f"{self._llama_url}/v1/chat/completions",
+            json={
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0,
+                "max_tokens": 400,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "intent", "schema": SCHEMA},
+                },
+                # Replies are quicker without thinking, and the calendar fixes the dates.
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+            timeout=120,  # the first request after an idle period reloads the model
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"]

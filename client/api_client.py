@@ -39,7 +39,7 @@ class ServerClient:
             raise EditRejected(r.json().get("detail", "The server rejected the input"))
         if r.status_code == 401:
             raise ServerError("Invalid token — check client/config.yaml")
-        if r.status_code in (404, 501):
+        if r.status_code in (404, 501, 503):
             raise ServerError(r.json().get("detail", "Not found"))
         r.raise_for_status()
         return r.json()

@@ -8,7 +8,7 @@ Plate is a fully local, private voice/text task assistant with a client-server d
 - "I have to request new certificates today"
 - "What's on my plate today?"
 
-One **server** (your main machine) runs the language model via [Ollama](https://ollama.com), stores everything in PostgreSQL, and fires reminders. Thin **clients** (any machine — desktop, laptop) provide the hotkey popup and toast notifications. Multiple users are supported, each with their own tasks and a personal API token. **No cloud AI — your requests never leave your machines** (use a private network like [Tailscale](https://tailscale.com) to connect clients from outside your home).
+One **server** (your main machine) runs the language model via [Ollama](https://ollama.com) or [llama.cpp](https://github.com/ggml-org/llama.cpp), stores everything in PostgreSQL, and fires reminders. Thin **clients** (any machine — desktop, laptop) provide the hotkey popup and toast notifications. Multiple users are supported, each with their own tasks and a personal API token. **No cloud AI — your requests never leave your machines** (use a private network like [Tailscale](https://tailscale.com) to connect clients from outside your home).
 
 ## How it works
 
@@ -26,6 +26,8 @@ Prerequisites: Windows/Linux/macOS, Python 3.10+, [Docker](https://docs.docker.c
 ollama pull qwen3:8b            # or any fast 4B–8B instruct model
 ollama pull nomic-embed-text    # embeddings for the learning/retrieval feature
 ```
+
+**Prefer llama.cpp for the chat model?** Start its `llama-server`, then set `llm.backend: "llamacpp"` and `llm.llamacpp_url` in `server/config.yaml`. Ollama is then only used for the embedding model.
 
 Then:
 
@@ -141,7 +143,7 @@ SELECT details FROM events WHERE event_type IN ('corrected', 'rejected');
 pytest
 ```
 
-`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output (needs Ollama running; otherwise it skips). `tests/test_api.py` exercises the whole HTTP API with fakes and runs anywhere, no services needed.
+`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output (needs the model running; otherwise it skips) — run it after changing models. `tests/test_api.py` (the whole HTTP API, with fakes) and `tests/test_parsing.py` (cleaning up the model's answers, clock arithmetic, a missing model) run anywhere, no services needed.
 
 ## Project layout
 
@@ -169,7 +171,7 @@ client/
   text_input.py    the popup (tkinter) with the recording waveform
   audio.py         push-to-talk capture + loudness metering
   notify.py        toasts (Windows-specific bits isolated here)
-tests/             test_api.py (offline, fakes) + test_brain.py (needs Ollama)
+tests/             test_api.py + test_parsing.py (offline) + test_brain.py (needs the model)
 scripts/           start / stop / restart server, start client (see below)
 assets/            app icon + architecture diagram
 docker-compose.yml PostgreSQL 16 + pgvector
@@ -196,11 +198,11 @@ To auto-start the server at login: press **Win+R**, type `shell:startup`, Enter 
 
 ## Troubleshooting
 
-Both the server's database check and its Ollama check fail fast at startup with a checklist — read those messages first. Common issues:
+Read `server/logs/server.log` first: it names the exact problem. Without the database the server retries for about 2 minutes, then stops. Without the language model it runs anyway: tasks, calendar and reminders work, new typed or spoken requests don't, and it picks the model up as soon as it appears. Common issues:
 
 - **Port 5432 already in use** when starting Docker: another PostgreSQL is running. This project maps the container to host port **5433** for exactly that reason; keep `database.port: 5433` in `server/config.yaml` in sync with `docker-compose.yml`.
 - **Password mismatch / can't connect after changing the password:** PostgreSQL bakes the password into the data volume on FIRST start. Changing `.env` later has no effect until you reset: `docker compose down -v && docker compose up -d` (deletes the container's data).
-- **Model not found:** run `ollama list` and either `ollama pull <model>` or set `llm.model` in `server/config.yaml` to a model you have. Prefer plain instruct models — "thinking" models (e.g. Qwen 3) answer correctly but take 20–60 s per request.
+- **Model not found:** run `ollama list` and either `ollama pull <model>` or set `llm.model` in `server/config.yaml` to a model you have. Prefer plain instruct models — "thinking" models (e.g. Qwen 3) answer correctly but take 20–60 s per request in Ollama. With the llama.cpp backend, Plate turns thinking off.
 - **Slow responses despite a good GPU:** something else may be occupying video memory. Check `ollama ps` — you want "100% GPU". The first request after startup is always slower (model loading).
 - **Remote client can't reach the server:** Windows Firewall on the server must allow Python to accept connections (allow for private networks when prompted). Verify with a browser: `http://<tailscale-ip>:8765/api/health` should show `{"status":"ok"}`.
 - **`pip install` succeeded but imports fail:** your `pip` and `python` point to different Pythons. Use `python -m pip install ...` inside the activated venv.
