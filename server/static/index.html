@@ -206,8 +206,8 @@
   .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .phone-only { display: none; }
 
-  /* ---- phones: slim top bar, tabs at the thumb, one-line tasks ---- */
-  @media (max-width: 860px) {
+  /* ---- phones (upright, or sideways = low): slim top bar, tabs at the thumb, one-line tasks ---- */
+  @media (max-width: 860px), (max-height: 540px) {
     .phone-only { display: revert; }
     .desk-only { display: none !important; }
     body { -webkit-tap-highlight-color: transparent; }
@@ -278,6 +278,25 @@
 
     #view-settings .field { flex: 1 1 42%; min-width: 0; justify-content: flex-end; }
     #view-settings .field input:not([type=checkbox]) { width: 100%; }
+  }
+  /* a phone held sideways: use the width, save height */
+  @media (max-height: 540px) and (min-width: 600px) {
+    .rail { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
+    .rail nav button { flex-direction: row; justify-content: center; gap: 8px; padding: 4px 0;
+                       min-height: 36px; }
+    .rail nav .count { position: static; margin: 0; }
+    .rail, .rail nav, .main { padding-left: calc(12px + env(safe-area-inset-left));
+                              padding-right: calc(12px + env(safe-area-inset-right)); }
+    .main { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+    .week-layout { flex-direction: row; align-items: flex-start; gap: 18px; }
+    .week-side { width: 300px; position: sticky; top: 60px; }
+    .mini-head { margin-bottom: 2px; }
+    .mini-cell { font-size: 14px; padding: 3px 0 8px; }
+    .mini-cell.dow { padding: 0; }
+    .mini-cell .dot { bottom: 2px; }
+    #agenda { flex: 1; min-width: 0; }
+    .edit-row .grow { flex: 1 1 40%; }
+    .edit-row .when { flex: 0 1 150px; }
   }
   .hidden { display: none !important; }
 </style>
@@ -511,6 +530,7 @@
 <script src="offline.js"></script>
 <script>
 "use strict";
+const VERSION = "__VERSION__";   // filled in by the server, see updateIfOld()
 let TOKEN = localStorage.getItem("va_token") || "";
 let PENDING = null;   // {pending_id, editable}
 
@@ -734,7 +754,20 @@ async function syncRounds() {
     notifCursor = r.latest_id;
     if (r.tasks.length || sent.length || r.reset) softRefresh();
     if (r.more || Local.outbox.length) syncAgain = true;
+    updateIfOld(r.version);
   } while (syncAgain);
+}
+// The server has a newer page than this one: load it, but never while you are
+// in the middle of something. Unsent changes are safe, they are on the device.
+function updateIfOld(version) {
+  if (!version || version === VERSION || sessionStorage.plate_updated === version) return;
+  const busy = PENDING || $("reqInput").value || activeRec || recorder?.state === "recording"
+    || !$("quickAdd").classList.contains("hidden")
+    || document.querySelector(".task-card.open, .task-card.editing")
+    || !$("view-settings").classList.contains("hidden");
+  if (busy) return;   // asked again at the next sync
+  sessionStorage.plate_updated = version;   // once per version, so it can't loop
+  location.reload();
 }
 // Change a task here and now; the server hears about it when it can.
 async function changeTask(id, fields, create) {
@@ -805,7 +838,8 @@ let weekStart = null;          // Date of the shown week's Monday
 let weekData = null;           // {tasks, dateless} of the shown week
 let miniYear = 0, miniMonth = 0;
 let shownDate = null;          // the day listed under the week grid
-const PHONE = matchMedia("(max-width: 860px)");
+// Narrow, or low: a phone held sideways. The same rule as in the styles above.
+const PHONE = matchMedia("(max-width: 860px), (max-height: 540px)");
 PHONE.addEventListener("change", () => {
   if (!$("view-calendar").classList.contains("hidden")) setCalView(calView);
 });

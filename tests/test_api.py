@@ -581,6 +581,7 @@ def test_web_page_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "Plate" in r.text
     assert "saveEdit" in r.text and "startSync" in r.text
+    assert f'VERSION = "{api._page_version()}"' in r.text   # so open pages can update
     # What the page needs to open without the server. Browsers refuse a service
     # worker that isn't served as JavaScript.
     for name in ("offline.js", "sw.js"):

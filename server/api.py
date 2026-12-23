@@ -42,7 +42,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 import core
@@ -261,7 +261,7 @@ def sync(body: SyncIn, authorization: str | None = Header(None)):
     rejected = sync_module.apply_changes(db, user["id"], body.changes, body.now)
     out = sync_module.changes_since(db, user["id"], body.since)
     out.update(poll_notifications(body.notifications_after, authorization))
-    out.update(rejected=rejected, timezone=config["timezone"],
+    out.update(rejected=rejected, version=_page_version(), timezone=config["timezone"],
                settings=prefs.merge(prefs.build_defaults(config),
                                     db.get_settings(user["id"])),
                me={"id": user["id"], "name": user["name"],
@@ -320,7 +320,14 @@ async def transcribe(request: Request, authorization: str | None = Header(None))
 @app.get("/")
 def index():
     """The web UI — static files, no build step."""
-    return _static("index.html")
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace("__VERSION__", _page_version()),
+                        headers={"Cache-Control": "no-cache"})
+
+
+def _page_version() -> str:
+    """Changes whenever a web file does, so open pages know to reload."""
+    return str(max(f.stat().st_mtime_ns for f in STATIC_DIR.iterdir()))
 
 
 def _static(name: str, media_type: str | None = None) -> FileResponse:
