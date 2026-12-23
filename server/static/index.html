@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Plate</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="manifest" href="manifest.webmanifest">
@@ -51,20 +51,6 @@
   #view-review, #view-settings { max-width: 860px; }
   #view-admin { max-width: 720px; }
 
-  /* narrow screens (phones): rail becomes a top bar */
-  @media (max-width: 860px) {
-    .shell { flex-direction: column; }
-    .rail { width: auto; height: auto; position: static; flex-direction: row;
-            align-items: center; flex-wrap: wrap; border-right: none;
-            border-bottom: 1px solid #45475a; padding: 10px 12px; }
-    .rail h1 { margin: 0 10px 0 0; }
-    .rail .who { display: none; }
-    .rail nav { flex-direction: row; flex-wrap: wrap; gap: 2px; }
-    .rail nav button { width: auto; }
-    .rail nav button.active { box-shadow: inset 0 -2px 0 var(--accent); }
-    .rail .foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
-    .main { padding: 14px; }
-  }
   h1 { font-size: 20px; margin: 8px 0 16px; }
   h1 small { color: var(--dim); font-weight: normal; font-size: 13px; }
   input, button, select {
@@ -211,6 +197,88 @@
                padding: 2px 6px; text-align: left; }
   #syncState.offline { color: var(--warn); }
   .badge.waiting { color: var(--warn); }
+  .when { flex: 0 0 auto; }
+  input[type=date], input[type=time] { color-scheme: dark; }
+  #toast button { margin-left: 12px; padding: 2px 12px; }
+  #reqMsg:empty, #queueList:empty { display: none; }
+  .ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8;
+         stroke-linecap: round; stroke-linejoin: round; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .phone-only { display: none; }
+
+  /* ---- phones: slim top bar, tabs at the thumb, one-line tasks ---- */
+  @media (max-width: 860px) {
+    .phone-only { display: revert; }
+    .desk-only { display: none !important; }
+    body { -webkit-tap-highlight-color: transparent; }
+    .shell { flex-direction: column; }
+    .rail { position: sticky; top: 0; z-index: 20; width: auto; height: auto;
+            flex-direction: row; align-items: center; gap: 10px; border-right: none;
+            border-bottom: 1px solid #45475a;
+            padding: calc(8px + env(safe-area-inset-top)) 14px 8px; }
+    .rail h1 { margin: 0; font-size: 17px; }
+    .rail .who { display: none; }
+    .rail .foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
+    #syncState { padding: 6px 0; text-align: right; }
+    .rail nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+                flex-direction: row; gap: 0; background: var(--panel);
+                border-top: 1px solid #45475a;
+                padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+    .rail nav button { flex: 1; flex-direction: column; gap: 2px; position: relative;
+                       padding: 6px 0; font-size: 11.5px; }
+    .rail nav button span:first-letter { text-transform: uppercase; }
+    .rail nav button.active { background: transparent; color: var(--accent); box-shadow: none; }
+    .rail nav .count { position: absolute; top: 2px; left: calc(50% + 6px); }
+    .main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); }
+    #toast { bottom: calc(80px + env(safe-area-inset-bottom)); width: max-content; z-index: 40; }
+    input, select, textarea { font-size: 16px; }
+    button, button.small { min-height: 40px; }
+    .card { padding: 12px; margin-bottom: 8px; }
+    .grow { min-width: 0; }
+
+    /* a task: round tick, title, due time; tap it for everything else */
+    .task-card > .row { gap: 4px 10px; }
+    .task-head { padding: 2px 0; overflow-wrap: anywhere; }
+    .task-head .caret { display: none; }
+    button.tick { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%;
+                  border: 2px solid var(--dim); background: transparent; flex: none;
+                  position: relative; }
+    button.tick::after { content: ""; position: absolute; inset: -10px; }   /* easier to hit */
+    button.tick:active { background: var(--ok); border-color: var(--ok); }
+    .actions { width: 100%; margin-top: 8px; }
+    .actions > * { flex: 1 1 auto; white-space: nowrap; }
+    .actions button.small { padding: 3px 8px; }
+    .task-card:not(.open) .actions.fold { display: none; }
+    select.prio { font-size: 14px; min-height: 40px; }
+    .subitem { padding: 8px 2px; }
+    .subitem input[type=checkbox] { width: 22px; height: 22px; }
+    .subitem .subdel { min-width: 40px; font-size: 20px; }
+    #filterSel { width: 100%; }
+
+    /* title on its own line, date and time below, buttons share a line */
+    .edit-row .grow { flex: 1 0 100%; }
+    .edit-row .when { flex: 1 1 40%; min-width: 0; }
+    .edit-row button { flex: 1 1 40%; }
+
+    /* calendar: month with dots on top, the week as a list below */
+    .week-layout { flex-direction: column; gap: 10px; }
+    .week-side { width: auto; }
+    .mini-head { font-size: 16px; gap: 8px; }
+    .mini-head #miniTitle { flex: 1; text-align: center; }
+    .mini-cell { font-size: 15px; padding: 8px 0 11px; border-radius: 8px; }
+    .mini-cell.dow { font-size: 12px; padding: 4px 0; }
+    .mini-cell .dot { bottom: 4px; width: 5px; height: 5px; }
+    .mini-cell.picked { outline: 2px solid var(--accent); }
+    .agenda-day { display: flex; align-items: center; margin: 12px 2px 6px; font-weight: 600;
+                  scroll-margin-top: 64px; }
+    .agenda-day.today { color: var(--accent); }
+    .agenda-day.none { color: var(--dim); font-weight: normal; margin: 2px; }
+    .agenda-day button { margin-left: auto; background: transparent; border: none;
+                         color: var(--accent); font-size: 20px; min-width: 44px; }
+
+    #view-settings .field { flex: 1 1 42%; min-width: 0; justify-content: flex-end; }
+    #view-settings .field input:not([type=checkbox]) { width: 100%; }
+  }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -240,17 +308,17 @@
     <div class="who" id="who"></div>
     <nav>
       <button id="tab-tasks" class="active" onclick="showTab('tasks')">
-        Tasks <span class="count accent hidden" id="countToday"></span></button>
-      <button id="tab-calendar" onclick="showTab('calendar')">Calendar</button>
+        <svg class="ico phone-only" viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></svg><span>Tasks</span> <span class="count accent hidden" id="countToday"></span></button>
+      <button id="tab-calendar" onclick="showTab('calendar')"><svg class="ico phone-only" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg><span>Calendar</span></button>
       <button id="tab-review" onclick="showTab('review')">
-        Training review <span class="count hidden" id="countReview"></span></button>
-      <button id="tab-settings" onclick="showTab('settings')">Settings</button>
-      <button id="tab-admin" class="hidden" onclick="showTab('admin')">Users</button>
+        <svg class="ico phone-only" viewBox="0 0 24 24"><path d="M12 5L3 9l9 4 9-4-9-4zM7 11v5c2.500 2 7.500 2 10 0v-5"/></svg><span><span class="desk-only">Training </span>review</span> <span class="count hidden" id="countReview"></span></button>
+      <button id="tab-settings" onclick="showTab('settings')"><svg class="ico phone-only" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></button>
+      <button id="tab-admin" class="hidden" onclick="showTab('admin')"><svg class="ico phone-only" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 5.500a3 3 0 010 5M18 14c2 .8 3 2.500 3 5"/></svg><span>Users</span></button>
     </nav>
     <div class="foot">
       <button id="syncState" onclick="sync()" title="Click to sync now"></button>
       <div class="dim" id="railOverdue" style="font-size:11px;padding:0 6px"></div>
-      <button class="small" onclick="signOut()">Sign out</button>
+      <button class="small desk-only" onclick="signOut()">Sign out</button>
     </div>
   </aside>
 
@@ -268,12 +336,11 @@
         <canvas id="waveCanvas" class="hidden" height="32"></canvas>
         <div id="pendingBox" class="hidden">
           <p id="pendingPreview" style="color:var(--accent);margin:10px 0 6px"></p>
-          <div class="row">
-            <input id="editLine" class="grow">
+          <div class="row edit-row">
+            <div id="editFields" style="display:contents"></div>
             <button class="primary" onclick="confirmPending()">Confirm</button>
             <button onclick="cancelPending()">Cancel</button>
           </div>
-          <p class="dim" id="editHint">Edit the line to refine (format: <code>Title @ 2026-07-04 15:00</code>), then Confirm.</p>
           <p id="pendingErr" class="err"></p>
         </div>
         <p id="reqMsg" class="dim"></p>
@@ -289,14 +356,14 @@
           <option value="dismissed">Dismissed</option>
           <option value="everything">Everything</option>
         </select>
-        <button class="small" onclick="sync().then(loadTasks)">Refresh</button>
+        <button class="small desk-only" onclick="sync().then(loadTasks)">Refresh</button>
       </div>
       <div id="taskList"></div>
     </div>
 
     <!-- Calendar -->
     <div id="view-calendar" class="view hidden">
-      <div class="cal-head">
+      <div class="cal-head desk-only">
         <button class="small" onclick="calNav(-1)">◀</button>
         <span class="cal-title" id="calTitle"></span>
         <button class="small" onclick="calNav(1)">▶</button>
@@ -309,6 +376,15 @@
           <span class="chip snoozed">snoozed</span> <span class="chip done">done</span>
           <span class="chip cancelled">dismissed</span>
         </span>
+      </div>
+
+      <div id="quickAdd" class="card hidden">
+        <div class="row edit-row">
+          <div style="display:contents" id="quickAddFields"></div>
+          <button class="primary" onclick="quickAddSave()">Add</button>
+          <button onclick="quickAddHide()">Cancel</button>
+        </div>
+        <div class="err" id="quickAddMsg"></div>
       </div>
 
       <!-- month view -->
@@ -324,20 +400,14 @@
             <div class="mini-head">
               <button class="small" onclick="miniNav(-1)">◀</button>
               <span id="miniTitle"></span>
+              <button class="small phone-only" onclick="calToday()">Today</button>
               <button class="small" onclick="miniNav(1)">▶</button>
             </div>
             <div class="mini-grid" id="miniGrid"></div>
-            <p class="dim" style="font-size:10.5px;margin-top:8px">Click a day to jump. Dot = entries. Click an empty slot in the grid to add a task there.</p>
+            <p class="dim desk-only" style="font-size:10.5px;margin-top:8px">Click a day to jump. Dot = entries. Click an empty slot in the grid to add a task there.</p>
           </div>
-          <div class="week-main">
-            <div id="quickAdd" class="hidden" style="margin-bottom:8px">
-              <div class="row">
-                <input id="quickAddInput" class="grow" placeholder="Type a title before the @">
-                <button class="small primary" onclick="quickAddSave()">Add</button>
-                <button class="small" onclick="quickAddHide()">Cancel</button>
-              </div>
-              <div class="err" id="quickAddMsg"></div>
-            </div>
+          <div id="agenda"></div>
+          <div class="week-main desk-only">
             <div class="allday" id="alldayStrip"></div>
             <div class="week-dayhead" id="weekDayHead"></div>
             <div class="week-scroll" id="weekScroll">
@@ -396,6 +466,16 @@
         <div id="loginCodeMsg" class="dim"></div>
       </div>
 
+      <div class="card phone-only">
+        <div class="row">
+          <div class="grow">
+            <div style="font-weight:600">Sign out</div>
+            <div class="dim">Also removes your tasks from this device. They stay on the server.</div>
+          </div>
+          <button class="small" onclick="signOut()">Sign out</button>
+        </div>
+      </div>
+
       <div class="card hidden" id="restartCard">
         <div class="row">
           <div class="grow">
@@ -436,12 +516,18 @@ let PENDING = null;   // {pending_id, editable}
 
 // ---------- tiny helpers ----------
 const $ = id => document.getElementById(id);
-function toast(msg, isErr) {
+function toast(msg, isErr, undo) {
   const t = $("toast");
   t.textContent = msg;
+  if (undo) {
+    const b = document.createElement("button");
+    b.textContent = "Undo";
+    b.onclick = () => { t.style.display = "none"; undo(); };
+    t.append(b);
+  }
   t.style.borderColor = isErr ? "var(--err)" : "var(--accent)";
   t.style.display = "block";
-  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500);
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", undo ? 6000 : 3500);
 }
 function copyText(s) { navigator.clipboard.writeText(s).then(() => toast("Copied")); }
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
@@ -660,9 +746,10 @@ async function changeTask(id, fields, create) {
 // Redraw, unless that would wipe something you are typing.
 function softRefresh() {
   refreshCounts();
+  if (document.querySelector(".task-card.open, .task-card.editing")) return;
   if (!$("view-calendar").classList.contains("hidden")) {
     if ($("quickAdd").classList.contains("hidden")) refreshCal(true);
-  } else if (!document.querySelector(".task-card.open, .task-card.editing")) loadTasks();
+  } else loadTasks();
 }
 async function notify(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
@@ -682,11 +769,33 @@ function showTab(name) {
     $("view-" + t).classList.toggle("hidden", t !== name);
     $("tab-" + t).classList.toggle("active", t === name);
   }
+  // Both views use the same task cards: only the visible one may hold them.
+  $("taskList").innerHTML = $("agenda").innerHTML = $("calDayList").innerHTML = "";
+  window.scrollTo(0, 0);
   if (name === "tasks") loadTasks();
   if (name === "calendar") { if (!calYear) calToday(); else setCalView(calView); }
   if (name === "review") loadReviews();
   if (name === "settings") loadSettings();
   if (name === "admin") loadUsers();
+}
+
+// ---------- title + date + time, used wherever a task is typed or changed ----------
+function whenFields(id, onEnter, onEscape = "") {
+  const keys = `onkeydown="if(event.key==='Enter')${onEnter};if(event.key==='Escape'){${onEscape}}"`;
+  return `<input id="${id}-title" class="grow" placeholder="What needs doing?" ${keys}>
+    <input id="${id}-date" class="when" type="date" title="No date = no due date" ${keys}>
+    <input id="${id}-time" class="when" type="time" ${keys}>`;
+}
+function setWhen(id, {title, date, time}) {
+  $(id + "-title").value = title;
+  $(id + "-date").value = date || ""; $(id + "-time").value = time || "";
+}
+function readWhen(id) {   // only a time = today; only a date = 18:00, like "today" in a sentence
+  const [title, date, time] = ["title", "date", "time"].map(f => $(`${id}-${f}`).value.trim());
+  if (!title) throw new Error("The title can't be empty");
+  if (!date && !time) return {title, due_at: null};
+  return {title, due_at: Clock.iso(Clock.fromWall(
+    date || Clock.wall(Date.now()).date, time || "18:00"))};
 }
 
 // ---------- calendar (shared state, month + week views) ----------
@@ -695,6 +804,16 @@ let calView = localStorage.getItem("plate_calview") || "week";
 let weekStart = null;          // Date of the shown week's Monday
 let weekData = null;           // {tasks, dateless} of the shown week
 let miniYear = 0, miniMonth = 0;
+let shownDate = null;          // the day listed under the week grid
+const PHONE = matchMedia("(max-width: 860px)");
+PHONE.addEventListener("change", () => {
+  if (!$("view-calendar").classList.contains("hidden")) setCalView(calView);
+});
+// Draw the visible view again.
+function redraw() {
+  if ($("view-calendar").classList.contains("hidden")) loadTasks();
+  else refreshCal(true);
+}
 const MONTHS = ["January","February","March","April","May","June","July",
                 "August","September","October","November","December"];
 const HOUR_PX = 44;
@@ -713,13 +832,15 @@ function setCalView(v) {
   localStorage.setItem("plate_calview", v);
   $("vbtn-week").classList.toggle("active", v === "week");
   $("vbtn-month").classList.toggle("active", v === "month");
-  $("weekWrap").classList.toggle("hidden", v !== "week");
-  $("monthWrap").classList.toggle("hidden", v !== "month");
+  // A phone always shows the week view, as a list under the small month.
+  $("weekWrap").classList.toggle("hidden", v !== "week" && !PHONE.matches);
+  $("monthWrap").classList.toggle("hidden", v !== "month" || PHONE.matches);
   $("calDayTitle").textContent = ""; $("calDayList").innerHTML = "";
+  shownDate = null;
   refreshCal();
 }
 function refreshCal(keepScroll) {
-  if (calView === "week") loadWeek(keepScroll); else loadCalendar();
+  if (calView === "week" || PHONE.matches) loadWeek(keepScroll); else loadCalendar();
 }
 const isoDay = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 function monthTasks(y, m) {
@@ -800,6 +921,9 @@ function loadWeek(keepScroll) {
   const data = {tasks: Lists.between(startIso, Clock.addDays(startIso, 7)),
                 dateless: Lists.dateless()};
   weekData = data;
+  renderMini();
+  if (PHONE.matches) return renderAgenda();
+  $("agenda").innerHTML = "";
 
   const end = new Date(weekStart); end.setDate(end.getDate() + 6);
   $("calTitle").textContent =
@@ -862,8 +986,21 @@ function loadWeek(keepScroll) {
       ? Math.min(...data.tasks.map(t => t.hour)) : 8;
     $("weekScroll").scrollTop = Math.max(0, (first - 1) * HOUR_PX);
   }
+  if (shownDate) weekShowDate(shownDate);
+}
 
-  renderMini();
+// The week as a list, for phones.
+function renderAgenda() {
+  const today = isoDate(new Date()), days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(weekStart); d.setDate(d.getDate() + i);
+    const iso = isoDate(d), items = weekData.tasks.filter(t => t.date === iso);
+    days.push(`<div class="agenda-day${iso === today ? " today" : ""}${items.length ? "" : " none"}" id="day-${iso}">
+        ${iso === today ? "Today, " : ""}${d.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "short"})}
+        <button onclick="quickAdd('${iso}', '09:00')" aria-label="Add a task on this day">+</button>
+      </div>${taskCards(items)}`);
+  }
+  $("agenda").innerHTML = days.join("");
 }
 
 function positionNowLine() {
@@ -875,26 +1012,16 @@ function positionNowLine() {
 setInterval(positionNowLine, 60000);
 
 function weekShowDate(dateStr) {
+  shownDate = dateStr;
+  if (PHONE.matches) {
+    $("day-" + dateStr)?.scrollIntoView({behavior: "smooth"});
+    return;
+  }
   const items = (weekData?.tasks || []).filter(t => t.date === dateStr);
   const d = new Date(dateStr);
   $("calDayTitle").textContent =
     `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} — ${items.length} item(s)`;
-  $("calDayList").innerHTML = items.map(t => {
-    const active = t.status === "open" || t.status === "snoozed";
-    const closed = t.status === "done" || t.status === "cancelled";
-    const buttons = active ? `
-      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
-      <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
-      : closed ? `<button class="small" onclick="taskAction('${t.id}', 'reopen')">Reopen</button>` : "";
-    return `
-    <div class="card row">
-      <div class="grow">
-        <div>${esc(t.title)} ${taskBadges(t)}</div>
-        <div class="dim">${t.time}</div>
-      </div>${buttons}
-    </div>`;
-  }).join("") || '<p class="dim">Nothing scheduled this day.</p>';
+  $("calDayList").innerHTML = taskCards(items) || '<p class="dim">Nothing scheduled this day.</p>';
 }
 
 // ----- click an empty slot -> quick-add at that time (no LLM, exact) -----
@@ -903,25 +1030,24 @@ function slotClick(event, dateStr) {
   const minutes = Math.round(y / HOUR_PX * 60 / 30) * 30;
   const hh = String(Math.min(23, Math.floor(minutes / 60))).padStart(2, "0");
   const mm = String(minutes % 60).padStart(2, "0");
+  quickAdd(dateStr, `${hh}:${mm}`);
+}
+function quickAdd(date, time) {
   $("quickAdd").classList.remove("hidden");
   $("quickAddMsg").textContent = "";
-  const input = $("quickAddInput");
-  input.value = ` @ ${dateStr} ${hh}:${mm}`;
-  input.focus();
-  input.setSelectionRange(0, 0);
-  input.onkeydown = e => {
-    if (e.key === "Enter") quickAddSave();
-    if (e.key === "Escape") quickAddHide();
-  };
+  $("quickAddFields").innerHTML = whenFields("quick", "quickAddSave()", "quickAddHide()");
+  setWhen("quick", {title: "", date, time});
+  $("quick-title").focus();
+  $("quickAdd").scrollIntoView({block: "center"});
 }
 function quickAddHide() { $("quickAdd").classList.add("hidden"); }
 async function quickAddSave() {
   try {
-    const t = parseLine($("quickAddInput").value.trim());
+    const t = readWhen("quick");
     await changeTask(Local.newId(), t, true);
     toast(`Added — ${t.title} — ${Clock.label(t.due_at)}`);
     quickAddHide();
-    loadWeek(true);
+    refreshCal(true);
   } catch (e) { $("quickAddMsg").textContent = e.message; }
 }
 
@@ -950,7 +1076,8 @@ function renderMini() {
     const iso = `${miniYear}-${String(miniMonth).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
     const cls = ["mini-cell",
                  iso === todayIso ? "today" : "",
-                 weekDates.has(iso) ? "inweek" : ""].join(" ");
+                 weekDates.has(iso) ? "inweek" : "",
+                 iso === shownDate ? "picked" : ""].join(" ");
     html += `<div class="${cls}" onclick="miniJump('${iso}')">${day}` +
             (busy.has(day) ? '<span class="dot"></span>' : "") + `</div>`;
   }
@@ -958,6 +1085,7 @@ function renderMini() {
 }
 function miniJump(iso) {
   weekStart = mondayOf(new Date(iso));
+  shownDate = iso;
   loadWeek();
   weekShowDate(iso);
 }
@@ -971,22 +1099,7 @@ function calShowDay(day) {
   const items = calTasks.filter(t => t.day === day);
   $("calDayTitle").textContent =
     `${day} ${MONTHS[calMonth - 1]} ${calYear} — ${items.length} item(s)`;
-  $("calDayList").innerHTML = items.map(t => {
-    const active = t.status === "open" || t.status === "snoozed";
-    const closed = t.status === "done" || t.status === "cancelled";
-    const buttons = active ? `
-      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
-      <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
-      : closed ? `<button class="small" onclick="taskAction('${t.id}', 'reopen')">Reopen</button>` : "";
-    return `
-    <div class="card row">
-      <div class="grow">
-        <div>${esc(t.title)} ${taskBadges(t)}</div>
-        <div class="dim">${t.time}</div>
-      </div>${buttons}
-    </div>`;
-  }).join("") || '<p class="dim">Nothing scheduled this day.</p>';
+  $("calDayList").innerHTML = taskCards(items) || '<p class="dim">Nothing scheduled this day.</p>';
 }
 
 // ---------- settings ----------
@@ -1033,11 +1146,14 @@ function taskBadges(t) {
 }
 function loadTasks() {
   const tasks = Lists.filter($("filterSel").value);
-  TASKS = Object.fromEntries(tasks.map(t => [t.id, t]));
-  $("taskList").innerHTML = tasks.map(t => renderTaskCard(t)).join("")
+  $("taskList").innerHTML = taskCards(tasks)
     || '<p class="dim">Nothing here — you\'re all clear.</p>';
 }
 
+function taskCards(tasks) {
+  for (const t of tasks) TASKS[t.id] = t;
+  return tasks.map(renderTaskCard).join("");
+}
 function prioritySelect(t) {
   const opt = p => `<option value="${p}"${t.priority === p ? " selected" : ""}>${p}</option>`;
   return `<select class="prio prio-${t.priority}" title="Priority"
@@ -1048,7 +1164,7 @@ function renderTaskCard(t) {
   const active = t.status === "open" || t.status === "snoozed";
   const closed = t.status === "done" || t.status === "cancelled";
   const buttons = active ? `
-      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
+      <button class="small desk-only" onclick="taskAction('${t.id}', 'complete')">Done</button>
       <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
       <button class="small" onclick="editTask('${t.id}')">Edit</button>
       <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
@@ -1060,14 +1176,15 @@ function renderTaskCard(t) {
   return `
     <div class="card task-card prio-${t.priority}" id="task-${t.id}">
       <div class="row">
+        ${active ? `<button class="tick phone-only" aria-label="Done"
+                            onclick="taskAction('${t.id}', 'complete')"></button>` : ""}
         <div class="grow task-head" onclick="toggleNotes('${t.id}')"
              title="Click to open subtasks & notes">
           <div><span class="caret">▸</span><span class="thtitle">${esc(t.title)}</span><span class="prog" id="prog-${t.id}">${prog}</span>
             ${taskBadges(t)}${hasNotes ? '<span class="notes-flag" title="has notes">📝</span>' : ""}</div>
           <div class="dim">${esc(t.due_label)}</div>
         </div>
-        ${prioritySelect(t)}
-        ${buttons}
+        <div class="actions fold">${prioritySelect(t)}${buttons}</div>
       </div>
       <div class="notes-area hidden" id="notes-${t.id}">
         <div class="dim sect-label">SUBTASKS</div>
@@ -1120,13 +1237,14 @@ function toggleNotes(id) {
   const open = el.classList.toggle("hidden") === false;
   const card = $("task-" + id);
   if (card) card.classList.toggle("open", open);
-  if (open) { const ta = $("notesText-" + id); autoGrow(ta); ta.focus(); }
+  if (open) { const ta = $("notesText-" + id); autoGrow(ta);
+              if (!PHONE.matches) ta.focus(); }   // on a phone that would open the keyboard
 }
 async function saveNotes(id) {
   try {
     await changeTask(id, {notes: $("notesText-" + id).value});
     toast("Notes saved.");
-    loadTasks();
+    redraw();
   } catch (e) { $("notesMsg-" + id).textContent = e.message; }
 }
 
@@ -1224,30 +1342,24 @@ function addSub(id) {
 function editTask(id) {
   const card = $("task-" + id);
   card.classList.add("editing");
-  card.innerHTML = `
-    <input id="edit-${id}" class="grow">
-    <button class="small primary" onclick="saveEdit('${id}')">Save</button>
-    <button class="small" onclick="loadTasks()">Cancel</button>
-    <div class="err" id="editmsg-${id}" style="width:100%"></div>`;
-  const input = $("edit-" + id);
-  input.value = TASKS[id].editable;   // "Title @ YYYY-MM-DD HH:MM"
-  input.focus();
-  input.onkeydown = e => {
-    if (e.key === "Enter") saveEdit(id);
-    if (e.key === "Escape") loadTasks();
-  };
+  card.innerHTML = `<div class="row edit-row">
+      ${whenFields("edit", `saveEdit('${id}')`, "redraw()")}
+      <button class="primary" onclick="saveEdit('${id}')">Save</button>
+      <button onclick="redraw()">Cancel</button>
+    </div><div class="err" id="editMsg"></div>`;
+  setWhen("edit", TASKS[id]);
+  $("edit-title").focus();
 }
 async function saveEdit(id) {
   try {
-    const line = $("edit-" + id).value.trim();
-    if (line !== TASKS[id].editable) {
-      const t = parseLine(line);
+    const t = readWhen("edit");
+    if (toLine(t) !== TASKS[id].editable) {
       await changeTask(id, t);
       toast(`Updated — ${t.title} — ${Clock.label(t.due_at)}`);
     }
-    loadTasks();
+    redraw();
   } catch (e) {
-    $("editmsg-" + id).textContent = e.message;
+    $("editMsg").textContent = e.message;
   }
 }
 async function taskAction(id, action) {
@@ -1262,10 +1374,9 @@ async function taskAction(id, action) {
   }[action];
   try {
     await changeTask(id, fields);
-    toast(message);
-    // refresh whichever view is showing
-    if (!$("view-calendar").classList.contains("hidden")) refreshCal(true);
-    else loadTasks();
+    const before = {status: t.status, due_at: t.due_at};
+    toast(message, 0, async () => { await changeTask(id, before); redraw(); });
+    redraw();
   } catch (e) { toast(e.message, 1); }
 }
 
@@ -1304,8 +1415,8 @@ function showAnswer(r, item) {   // item: set when it comes from the queue
   if (r.kind !== "pending") return finishRequest(r, item);
   PENDING = {...r, item};
   $("pendingPreview").textContent = (item ? `Written ${Clock.label(Clock.iso(item.typed_at))}: “${item.text}” → ` : "") + r.preview;
-  $("editLine").value = r.editable ?? "";
-  for (const id of ["editLine", "editHint"]) $(id).classList.toggle("hidden", r.editable === null);
+  $("editFields").innerHTML = r.editable === null ? "" : whenFields("pend", "confirmPending()");
+  if (r.editable !== null) setWhen("pend", Clock.fields(parseLine(r.editable)));
   $("pendingErr").textContent = "";
   $("pendingBox").classList.remove("hidden");
   $("reqMsg").textContent = "";
@@ -1325,9 +1436,11 @@ async function answerPending(path, body) {
   }
 }
 function confirmPending() {
-  const line = $("editLine").value.trim();
-  const edited = (PENDING && PENDING.editable !== null && line !== PENDING.editable) ? line : null;
-  return answerPending("confirm", {edited_line: edited});
+  if (!PENDING) return;
+  let line = null;
+  try { if (PENDING.editable !== null) line = toLine(readWhen("pend")); }
+  catch (e) { $("pendingErr").textContent = e.message; return; }
+  return answerPending("confirm", {edited_line: line === PENDING.editable ? null : line});
 }
 function cancelPending() { return answerPending("cancel", {}); }
 async function finishRequest(r, item) {

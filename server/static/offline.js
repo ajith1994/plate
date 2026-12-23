@@ -175,7 +175,8 @@ const Clock = (() => {
     const d = new Date(w.date + "T12:00:00Z").toUTCString();   // "Mon, 06 Jul 2026 ..."
     return `${d.slice(0, 3)} ${d.slice(5, 11)} ${w.time}`;
   }
-  return {wall, fromWall, iso, addDays, label, pad};
+  const fields = t => ({title: t.title, ...(t.due_at ? wall(Date.parse(t.due_at)) : {})});
+  return {wall, fields, fromWall, iso, addDays, label, pad};
 })();
 
 // ---------- the "Title @ 2026-07-04 15:00" line (confirm.py has the same rules) ----------
