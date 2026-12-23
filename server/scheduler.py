@@ -38,7 +38,7 @@ def auto_confirm_pending(db, cfg, messages) -> None:
         db.set_status(task["id"], "open")
         db.log_event(task["id"], "auto_confirmed")
         db.add_notification(task["user_id"], "Auto-confirmed",
-                            messages.msg_auto_confirmed(task))
+                            messages.msg_auto_confirmed(task), task_id=task["id"])
         log.info("auto-confirmed task %s (%s)", task["id"], task["title"])
 
 
@@ -72,7 +72,7 @@ def due_reminders(db, defaults: dict, messages) -> None:
 
         if fire:
             db.add_notification(task["user_id"], "Reminder",
-                                messages.msg_reminder(task))
+                                messages.msg_reminder(task), task_id=task["id"])
             db.log_event(task["id"], "reminded", {"count": count + 1})
             db.mark_reminded(task["id"])
             log.info("reminded task %s (%s), count %s",
@@ -94,7 +94,7 @@ def nudge_dateless(db, defaults: dict, messages) -> None:
         if now - anchor < interval:
             continue
         db.add_notification(task["user_id"], "Still open",
-                            messages.msg_nudge(task))
+                            messages.msg_nudge(task), task_id=task["id"])
         db.log_event(task["id"], "nudged", {"count": task["nudge_count"] + 1})
         db.mark_nudged(task["id"])
         log.info("nudged task %s (%s)", task["id"], task["title"])

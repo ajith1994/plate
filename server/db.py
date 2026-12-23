@@ -144,17 +144,65 @@ class Database:
 
     def create_task(self, *, user_id: int, title: str, intent: str, due_at,
                     source: str, raw_transcript: str | None,
-                    status: str = "open") -> int:
+                    status: str = "open", uid: str | None = None,
+                    created_at: datetime | None = None) -> int | None:
+        """uid / created_at: set when a device made the task itself. Returns
+        None if that uid already exists (the device sent the task twice)."""
         row = self._run(
-            """INSERT INTO tasks (user_id, title, intent, status, due_at, source, raw_transcript)
-               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (user_id, title, intent, status, self._to_dt(due_at), source, raw_transcript),
+            """INSERT INTO tasks (user_id, title, intent, status, due_at, source,
+                                  raw_transcript, uid, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s,
+                       COALESCE(%s::uuid, gen_random_uuid()), COALESCE(%s, now()))
+               ON CONFLICT (uid) DO NOTHING RETURNING id""",
+            (user_id, title, intent, status, self._to_dt(due_at), source,
+             raw_transcript, uid, created_at),
             fetch="one",
         )
-        return row["id"]
+        return row["id"] if row else None
 
     def get_task(self, task_id: int) -> dict | None:
         return self._run("SELECT * FROM tasks WHERE id = %s", (task_id,), fetch="one")
+
+    # ---------- offline sync (see sync.py) ----------
+
+    def get_task_by_uid(self, user_id: int, uid: str) -> dict | None:
+        return self._run("SELECT * FROM tasks WHERE user_id = %s AND uid = %s",
+                         (user_id, uid), fetch="one")
+
+    def tasks_changed_since(self, user_id: int, seq: int, limit: int) -> list[dict]:
+        return self._run(
+            """SELECT * FROM tasks WHERE user_id = %s AND sync_seq > %s
+               ORDER BY sync_seq LIMIT %s""", (user_id, seq, limit), fetch="all")
+
+    def last_sync_seq(self) -> int:
+        return self._run("SELECT last_value FROM tasks_sync_seq", fetch="one")["last_value"]
+
+    def patch_task(self, task_id: int, fields: dict, at_ms: int) -> dict:
+        """Apply a device's change, made at at_ms, field by field: a field that
+        was changed later than that keeps its newer value. Returns what changed."""
+        fields = dict(fields)
+        if "due_at" in fields:
+            fields["due_at"] = self._to_dt(fields["due_at"])
+        while True:
+            row = self.get_task(task_id)
+            newer = {k: v for k, v in fields.items()
+                     if at_ms > row["field_times"].get(k, 0)}
+            if not newer:
+                return {}
+            sets = [f"{k} = %s" for k in newer] + ["field_times = field_times || %s::jsonb",
+                                                   "updated_at = now()"]
+            if "due_at" in newer or (newer.get("status") == "open"
+                                     and row["status"] in ("done", "cancelled")):
+                sets.append("last_reminded_at = NULL, reminded_count = 0")
+            values = [Json(v) if k == "checklist" else v for k, v in newer.items()]
+            # sync_seq in WHERE: if something else changed the task since we read
+            # it, nothing is updated and we look again.
+            done = self._run(
+                f"UPDATE tasks SET {', '.join(sets)} WHERE id = %s AND sync_seq = %s RETURNING id",
+                (*values, Json({k: at_ms for k in newer}), task_id, row["sync_seq"]),
+                fetch="one")
+            if done:
+                return {k: v for k, v in newer.items() if v != row[k]}
 
     def set_status(self, task_id: int, status: str) -> None:
         self._run("UPDATE tasks SET status = %s, updated_at = now() WHERE id = %s",
@@ -331,10 +379,11 @@ class Database:
     # with its OWN cursor (the last notification id it has seen), so all
     # devices get every notification exactly once each.
 
-    def add_notification(self, user_id: int, title: str, body: str = "") -> None:
+    def add_notification(self, user_id: int, title: str, body: str = "",
+                         task_id: int | None = None) -> None:
         self._run(
-            "INSERT INTO notifications (user_id, title, body) VALUES (%s, %s, %s)",
-            (user_id, title, body),
+            "INSERT INTO notifications (user_id, title, body, task_id) VALUES (%s, %s, %s, %s)",
+            (user_id, title, body, task_id),
         )
 
     def latest_notification_id(self, user_id: int) -> int:
@@ -347,8 +396,9 @@ class Database:
     def notifications_after(self, user_id: int, after_id: int,
                             limit: int = 50) -> list[dict]:
         return self._run(
-            """SELECT id, title, body, created_at FROM notifications
-               WHERE user_id = %s AND id > %s ORDER BY id LIMIT %s""",
+            """SELECT n.id, n.title, n.body, n.created_at, t.uid AS task_uid
+               FROM notifications n LEFT JOIN tasks t ON t.id = n.task_id
+               WHERE n.user_id = %s AND n.id > %s ORDER BY n.id LIMIT %s""",
             (user_id, after_id, limit), fetch="all",
         )
 

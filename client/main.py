@@ -3,7 +3,8 @@
     python main.py        (from the client/ directory)
 
 Starts: tray icon, global hotkeys (typed popup + push-to-talk), the popup,
-and a background thread that polls the server for reminder notifications.
+and a background thread that syncs with the server and brings reminders. All of
+it also works while the server is out of reach (see offline.py).
 
 Push-to-talk: hold the key combo, speak, release. The recording goes to the
 server for transcription; the heard text lands in the popup for review, and
@@ -25,6 +26,7 @@ import config as config_module
 from api_client import ServerClient, ServerError
 from audio import AudioRecorder
 from notify import Notifier
+from offline import OfflineClient
 from text_input import TextPopup
 
 LOG_FILE = Path(__file__).parent / "logs" / "client.log"
@@ -62,48 +64,20 @@ def _plate_image(size: int = 64) -> Image.Image:
     return img
 
 
-def make_tray_icon(post, popup: TextPopup, on_quit) -> pystray.Icon:
+def make_tray_icon(post, popup: TextPopup, client: OfflineClient, on_quit) -> pystray.Icon:
     img = _plate_image()
     menu = pystray.Menu(
-        pystray.MenuItem("Open Plate", lambda icon, item: post(popup.show),
+        pystray.MenuItem("Open Plate", lambda icon, item: post(popup.open),
                          default=True),
+        pystray.MenuItem("Today's tasks", lambda icon, item: post(
+            lambda: popup.show_list(client.today_text()))),
         pystray.MenuItem("Quit", on_quit),
     )
     return pystray.Icon("plate", img, "Plate", menu)
 
 
-def poll_notifications(client: ServerClient, notifier: Notifier,
-                       stop: threading.Event, seconds: int) -> None:
-    """Background thread: ask the server for due reminders every N seconds.
-
-    Uses a cursor (the last notification id this device has seen), so every
-    device — this tray client, the browser tab — receives every notification
-    exactly once each. The first successful call only sets the cursor; old
-    notifications are never replayed."""
-    log = logging.getLogger("poll")
-    cursor: int | None = None
-    warned = False
-    while not stop.wait(seconds):
-        try:
-            data = client.poll_notifications(cursor)
-            if cursor is None:
-                log.info("Notification stream connected (starting at id %s)",
-                         data["latest_id"])
-            else:
-                for n in data["notifications"]:
-                    log.info("Notification: %s — %s", n["title"], n["body"])
-                    notifier.toast(n["title"], n["body"])
-            cursor = data["latest_id"]
-            warned = False
-        except Exception as e:
-            if not warned:  # warn once, not every 15 s
-                log.warning("Notification poll failing: %s — retrying quietly. "
-                            "(Server offline, or server/client versions mismatch?)", e)
-                warned = True
-
-
 def wire_push_to_talk(cfg: dict, post, popup: TextPopup,
-                      client: ServerClient, notifier: Notifier) -> None:
+                      client: OfflineClient, notifier: Notifier) -> None:
     """Hold the combo to record; releasing the combo's main key stops it."""
     log = logging.getLogger("ptt")
     combo = cfg["hotkeys"].get("push_to_talk", "ctrl+space")
@@ -155,14 +129,7 @@ def main() -> None:
     log = logging.getLogger("client")
     cfg = config_module.load()
 
-    client = ServerClient(cfg)
-    try:
-        client.health()   # fail fast with a clear message
-    except ServerError as e:
-        raise SystemExit(
-            f"\n{e}\n\nStart the server first (python main.py in server/), "
-            "and check server_url in client/config.yaml.\n"
-        )
+    client = OfflineClient(ServerClient(cfg), cfg["token"])
     notifier = Notifier()
 
     # UI thread machinery: hidden root window + a queue other threads post to.
@@ -186,8 +153,8 @@ def main() -> None:
     popup = TextPopup(root, post, client)
 
     stop = threading.Event()
-    threading.Thread(target=poll_notifications,
-                     args=(client, notifier, stop, int(cfg.get("poll_seconds", 15))),
+    threading.Thread(target=client.run,
+                     args=(notifier.toast, stop, int(cfg.get("poll_seconds", 15))),
                      daemon=True).start()
 
     def shutdown():
@@ -199,15 +166,15 @@ def main() -> None:
         finally:
             root.destroy()
 
-    tray = make_tray_icon(post, popup, on_quit=lambda icon, item: post(shutdown))
+    tray = make_tray_icon(post, popup, client, on_quit=lambda icon, item: post(shutdown))
     tray.run_detached()  # tray runs on its own thread
 
     text_hotkey = cfg["hotkeys"]["text_popup"]
-    keyboard.add_hotkey(text_hotkey, lambda: post(popup.show))
+    keyboard.add_hotkey(text_hotkey, lambda: post(popup.open))
     wire_push_to_talk(cfg, post, popup, client, notifier)
 
     log.info("Client started. Popup on %s, server %s", text_hotkey, cfg["server_url"])
-    notifier.toast("Plate connected",
+    notifier.toast("Plate is running",
                    f"{text_hotkey} to type · hold "
                    f"{cfg['hotkeys'].get('push_to_talk', 'ctrl+space')} to speak.")
     root.mainloop()

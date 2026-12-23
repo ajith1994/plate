@@ -134,7 +134,7 @@ class FakeDB:
     def log_event(self, i, t, d=None): self.events.append((i, t, d))
 
     # notification stream (cursor model)
-    def add_notification(self, uid, title, body=""):
+    def add_notification(self, uid, title, body="", task_id=None):
         self.notes.append(dict(id=len(self.notes) + 1, user_id=uid,
                                title=title, body=body,
                                created_at=datetime.now(timezone.utc)))
@@ -154,7 +154,7 @@ class FakeBrain:
                      "confidence": "high"}
         self.learned = []
 
-    def parse(self, text, user_id=None): return dict(self.next)
+    def parse(self, text, user_id=None, now=None): return dict(self.next)
 
     def learn(self, input_text, output, user_id):
         self.learned.append((input_text, output, user_id))
@@ -184,7 +184,33 @@ def client():
 def test_health_and_auth(client):
     assert client.get("/api/health").json() == {"status": "ok"}
     assert client.post("/api/requests", json={"text": "x"}).status_code == 401
-    assert client.get("/api/me", headers=JACOB).json() == {"name": "Jacob", "is_admin": True}
+    assert client.get("/api/me", headers=JACOB).json() == {
+        "id": 1, "name": "Jacob", "is_admin": True}
+
+
+def test_sign_in_with_a_code(client, monkeypatch):
+    api._codes.clear()
+    def new(who=JACOB): return client.post("/api/login/code", headers=who).json()["code"]
+    def login(code): return client.post("/api/login", json={"code": code})
+
+    assert client.post("/api/login/code").status_code == 401     # signed-in devices only
+    code = new()
+    assert login(f"{code[:3]} {code[3:]}").json() == {"token": "tok-jacob"}
+    assert login(code).status_code == 400                        # works once
+
+    old, code, anna = new(), new(), new(ANNA)                    # a new code replaces the old
+    if old not in (code, anna):
+        assert login(old).status_code == 400
+    assert login(anna).json() == {"token": "tok-anna"}
+    now = api.time.time()
+    monkeypatch.setattr(api.time, "time", lambda: now + 301)
+    assert login(code).status_code == 400                        # expired
+    monkeypatch.undo()
+
+    code = new()
+    wrong = [f"{n:06d}" for n in range(10) if f"{n:06d}" != code][:5]
+    assert all(login(w).status_code == 400 for w in wrong)
+    assert login(code).status_code == 400                        # guessing cancels it
 
 
 def test_pending_confirm_edit_and_isolation(client):
@@ -554,4 +580,9 @@ def test_notify_window_helper():
 def test_web_page_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "Plate" in r.text
-    assert "saveEdit" in r.text and "startNotifications" in r.text
+    assert "saveEdit" in r.text and "startSync" in r.text
+    # What the page needs to open without the server. Browsers refuse a service
+    # worker that isn't served as JavaScript.
+    for name in ("offline.js", "sw.js"):
+        assert client.get("/" + name).headers["content-type"].startswith("text/javascript")
+    assert client.get("/manifest.webmanifest").json()["start_url"] == "./"

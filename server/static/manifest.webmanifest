@@ -1,0 +1,11 @@
+{
+  "name": "Plate",
+  "short_name": "Plate",
+  "description": "What's on my plate today?",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1e1e2e",
+  "theme_color": "#1e1e2e",
+  "icons": [{"src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

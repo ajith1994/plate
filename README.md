@@ -68,7 +68,7 @@ python -m pip install -r requirements-client.txt
 1. Copy `client/config.example.yaml` to `client/config.yaml`.
 2. Set `server_url` — `http://localhost:8765` on the server machine itself, or `http://<tailscale-ip>:8765` from another machine (install [Tailscale](https://tailscale.com) on both, free for personal use; the IP is shown in the Tailscale app).
 3. Paste your token from `create_user.py`.
-4. From the `client/` directory:
+4. From the `client/` directory (the server may be off, see [Works without a connection](#works-without-a-connection)):
 
    ```
    python main.py
@@ -80,7 +80,7 @@ A tray icon appears. Press **Ctrl+Shift+Space** (configurable) to open the typed
 
 ## Web UI (no install needed)
 
-The server also serves a browser interface (left-rail navigation with live counts; collapses to a top bar on phones) at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. It offers:
+The server also serves a browser interface (left-rail navigation with live counts; collapses to a top bar on phones) at `http://<server>:8765` (from other devices: `http://<tailscale-ip>:8765`). Sign in with your API token. On every further device a 6-digit code is enough: press **Show code** under Settings on a signed-in device and type it on the new one (works once, for 5 minutes). It offers:
 
 - **Tasks** — view today / all open / overdue / done / dismissed / everything, add requests in natural language (same brain + confirm/edit flow as the popup), and Done / Snooze / **Edit** / Dismiss buttons (Edit uses the same `Title @ YYYY-MM-DD HH:MM` line as confirmations; editing resets the reminder cycle for the new time). Each task has a **color-coded priority** (high/medium/low, default medium — shown as a card edge and a dot on the calendar). Click a task's header to expand it: a **subtask checklist** (add by typing or dictation, tick items off, with a progress counter by the title and a "mark task done?" prompt when all are checked) and an **expandable notes area** you can type into or **dictate** with a mic button. All transcription is local.
 - **Calendar** — Outlook-style **week view** (hour grid with status-colored blocks, a "now" line, dateless tasks as an all-day strip, and a mini month navigator with busy-day dots) plus a classic **month view**, with a Week/Month switcher. Click any empty slot to add a task at exactly that time — no LLM involved, instant. Colors: blue open, red overdue, yellow snoozed, green done, struck-through dismissed.
@@ -89,6 +89,18 @@ The server also serves a browser interface (left-rail navigation with live count
 - **Users** (admins only) — create users and issue tokens from the browser
 
 The first user created with `create_user.py` is automatically an admin.
+
+### Works without a connection
+
+Phone, laptop and tray app each keep their own copy of your tasks, so Plate keeps working when they can't reach the server (no VPN, no internet, server off). The first time a device connects it copies everything; after that it only exchanges changes, every 15 seconds and right after each edit.
+
+- **Adding, editing, ticking off, snoozing, notes, subtasks and the calendar** work offline. Tasks that haven't reached the server yet are marked *not synced*.
+- **Sentences** ("call Alex tomorrow") need the language model, so they wait on the device. When the server is back it reads them as of the moment you wrote them and asks you to confirm.
+- **Reminders** come from the device itself while it is offline, as long as the page is open or the tray app is running.
+- **The same task changed in two places?** Each field is settled on its own and the newest change wins: ticking it off on the phone and editing its notes on the laptop keeps both.
+- **Needs the server:** voice transcription, training review, changing settings, managing users.
+
+For the web page, open it once over **HTTPS or localhost** (see `tailscale serve` below); on a plain `http://` address browsers don't allow opening a page offline. On a phone, use the browser's *Add to home screen* to get it as an app. *Sign out* removes the copy from the device.
 
 ### Voice input
 
@@ -143,7 +155,7 @@ SELECT details FROM events WHERE event_type IN ('corrected', 'rejected');
 pytest
 ```
 
-`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output (needs the model running; otherwise it skips) — run it after changing models. `tests/test_api.py` (the whole HTTP API, with fakes) and `tests/test_parsing.py` (cleaning up the model's answers, clock arithmetic, a missing model) run anywhere, no services needed.
+`tests/test_brain.py` replays every `examples.yaml` entry through the LLM and checks the output (needs the model running; otherwise it skips) — run it after changing models. `tests/test_api.py` (the whole HTTP API, with fakes), `tests/test_parsing.py` (cleaning up the model's answers, clock arithmetic, a missing model) and `tests/test_offline_client.py` (the tray app without a server) run anywhere, no services needed. `tests/test_sync.py` checks syncing in PostgreSQL, using a temporary database called `plate_test`; it never touches your tasks.
 
 ## Project layout
 
@@ -160,18 +172,21 @@ server/
   messages.py      ALL user-facing text (server composes, clients display)
   scheduler.py     background jobs -> notifications outbox
   prefs.py         per-user settings: defaults, validation, notify-window logic
+  sync.py          offline sync: merges changes from devices
   stt.py           faster-whisper wrapper (local speech-to-text)
   create_user.py   CLI: add a user, print their token
-  static/          the web UI (single HTML page, no build step)
+  static/          the web UI, no build step: index.html, offline.js (local copy
+                   and sync), sw.js (opens the page without the server)
   schema.sql       tables + idempotent ALTER upgrades (applied automatically)
   examples.yaml    few-shot examples = personalization + regression tests
 client/
   main.py          entry point: tray, hotkeys, notification polling
   api_client.py    the only file that talks to the server
+  offline.py       local copy (SQLite), sync, reminders without the server
   text_input.py    the popup (tkinter) with the recording waveform
   audio.py         push-to-talk capture + loudness metering
   notify.py        toasts (Windows-specific bits isolated here)
-tests/             test_api.py + test_parsing.py (offline) + test_brain.py (needs the model)
+tests/             test_brain.py needs the model, test_sync.py PostgreSQL, the rest nothing
 scripts/           start / stop / restart server, start client (see below)
 assets/            app icon + architecture diagram
 docker-compose.yml PostgreSQL 16 + pgvector
@@ -181,6 +196,7 @@ docker-compose.yml PostgreSQL 16 + pgvector
 
 - **Done:** typed pipeline; confirmation gate with edit-and-confirm; client-server split; multi-user; voice everywhere (web mic + push-to-talk, with a live loudness waveform, all transcribed locally); the follow-up loop (due reminders with repeats, dateless nudges with backoff, per-user quiet hours) delivered per-device (tray toasts + browser notifications); retrieval-based learning (pgvector example library that grows from your corrections)
 - **Done — web UI:** left-rail app shell with live counts; Tasks with filters, inline edit, color-coded priority, expandable notes and subtask checklists (type or dictate), reopen for closed tasks; Outlook-style week calendar + month view with click-a-slot quick-add; training review; per-user settings; user admin with a restart-server button; startup scripts
+- **Done — offline:** every device keeps a copy, works without the server, and syncs when it can
 - **Next:** spoken replies (TTS)
 - **Later / ideas:** fuzzy matching upgrades (pg_trgm), recurring tasks, per-subtask due dates, Telegram bot, Obsidian sync
 

@@ -9,7 +9,12 @@ from typing import Any
 
 
 class BrainError(Exception):
-    """The language model can't be used right now. The text is shown to the user."""
+    """The language model can't be used right now; the same text may work later.
+    The message is shown to the user."""
+
+
+class UnusableReply(BrainError):
+    """The model answered, but not usefully. Asking again won't help."""
 
 
 @dataclass

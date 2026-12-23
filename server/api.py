@@ -10,9 +10,12 @@ Endpoints:
   GET  /                               the web UI (static page)
   GET  /api/health                     liveness check, no auth
   GET  /api/me                         who am I / am I admin
+  POST /api/login/code                 a 6-digit code to sign in another device
+  POST /api/login                      {code} -> token, no auth
   POST /api/requests                   {text, source} -> result or pending
   POST /api/pending/{pid}/confirm      {edited_line?} -> result
   POST /api/pending/{pid}/cancel       -> result
+  POST /api/sync                       offline sync: changes in, changes out
   GET  /api/notifications?after=N      notification stream (per-device cursor)
   POST /api/transcribe                 raw audio bytes -> {text}
   GET  /api/tasks?filter=              tasks (today/all/overdue/done/dismissed/everything)
@@ -44,9 +47,10 @@ from pydantic import BaseModel
 
 import core
 import prefs
+import sync as sync_module
 from confirm import PendingConfirmation, parse_editable, to_editable
 from db import TASK_FILTERS
-from models import BrainError, Context
+from models import BrainError, Context, UnusableReply
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -87,9 +91,63 @@ def _ctx(user: dict) -> Context:
     return Context(db=db, notify=messages, config=config, user=user)
 
 
+# ---------------- signing in with a short code ----------------
+# A signed-in device asks for a code; another device trades it for the same
+# token, so nobody has to type 43 characters on a phone. Six digits are safe
+# because a code works once, for five minutes, and five wrong guesses cancel it.
+
+_CODE_SECONDS = 300
+_CODE_TRIES = 5
+_codes: dict[str, tuple[float, str]] = {}   # code -> (expires at, token)
+_wrong_codes = 0
+_codes_lock = threading.Lock()
+
+
+class LoginIn(BaseModel):
+    code: str
+
+
+@app.post("/api/login/code")
+def create_login_code(authorization: str | None = Header(None)):
+    global _wrong_codes
+    _user(authorization)
+    token = authorization.removeprefix("Bearer ").strip()
+    with _codes_lock:
+        now = time.time()
+        for code, (expires, owner) in list(_codes.items()):
+            if expires < now or owner == token:   # one code per user at a time
+                del _codes[code]
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        while code in _codes:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+        _codes[code] = (now + _CODE_SECONDS, token)
+        _wrong_codes = 0
+    return {"code": code, "seconds": _CODE_SECONDS}
+
+
+@app.post("/api/login")
+def login_with_code(body: LoginIn):
+    global _wrong_codes
+    code = "".join(c for c in body.code if c.isdigit())
+    with _codes_lock:
+        expires, token = _codes.pop(code, (0, None))
+        if token is None or expires < time.time():
+            _wrong_codes += 1
+            if _wrong_codes >= _CODE_TRIES:
+                _codes.clear()
+            raise HTTPException(400, "That code is wrong or has expired. "
+                                     "Get a new one in Plate's Settings.")
+    log.info("A device signed in with a code")
+    return {"token": token}
+
+
 class RequestIn(BaseModel):
     text: str
     source: str = "text"
+    # Sent by devices that may be offline (all optional):
+    request_id: uuid.UUID | None = None   # same id = same sentence, sent again
+    typed_at: int | None = None           # when it was written (ms, device clock)
+    now: int | None = None                # the device clock at sending time
 
 
 class ConfirmIn(BaseModel):
@@ -104,17 +162,36 @@ def health():
 @app.post("/api/requests")
 def submit_request(body: RequestIn, authorization: str | None = Header(None)):
     user = _user(authorization)
+    uid = str(body.request_id) if body.request_id else None
+    if uid and (task := db.get_task_by_uid(user["id"], uid)):
+        # The first answer got lost on the way: repeat it, don't save it twice.
+        for pid, (_, _, pending) in _pending.items():
+            if pending.task_id == task["id"]:
+                return _pending_json(pid, pending)
+        return {"kind": "result", "ok": True,
+                "message": f"Already saved: {task['title']}"}
+    typed_at = None
+    if body.typed_at is not None:
+        typed_at = datetime.fromtimestamp(
+            sync_module.server_ms(body.typed_at, body.now) / 1000, ZoneInfo(config["timezone"]))
     try:
-        outcome = core.handle_request(body.text, body.source, brain, _ctx(user))
+        outcome = core.handle_request(body.text, body.source, brain, _ctx(user),
+                                      typed_at=typed_at, uid=uid)
+    except UnusableReply as e:
+        raise HTTPException(422, str(e))
     except BrainError as e:
         raise HTTPException(503, str(e))
     if isinstance(outcome, PendingConfirmation):
         _purge_stale_pending()
         pid = uuid.uuid4().hex
         _pending[pid] = (time.time(), user["id"], outcome)
-        return {"kind": "pending", "pending_id": pid,
-                "preview": outcome.preview, "editable": outcome.editable}
+        return _pending_json(pid, outcome)
     return {"kind": "result", "message": outcome.message, "ok": outcome.ok}
+
+
+def _pending_json(pid: str, pending: PendingConfirmation) -> dict:
+    return {"kind": "pending", "pending_id": pid,
+            "preview": pending.preview, "editable": pending.editable}
 
 
 def _take_pending(pid: str, user: dict) -> tuple[float, int, PendingConfirmation]:
@@ -150,7 +227,8 @@ def confirm_pending(pid: str, body: ConfirmIn,
             brain.learn(raw, {
                 "intent": pending.parsed.get("intent"),
                 "title": title,
-                "due_at": generalize_due(due_at, ZoneInfo(config["timezone"])),
+                "due_at": generalize_due(due_at, ZoneInfo(config["timezone"]),
+                                         now=pending.parsed.get("_typed_at")),
                 "confidence": "high",
             }, user["id"])
     else:
@@ -164,6 +242,31 @@ def cancel_pending(pid: str, authorization: str | None = Header(None)):
     entry = _take_pending(pid, user)
     result = entry[2].cancel()
     return {"kind": "result", "message": result.message, "ok": result.ok}
+
+
+# ---------------- offline sync ----------------
+
+class SyncIn(BaseModel):
+    since: int = 0                        # the cursor from the last sync
+    now: int                              # the device clock (ms), to correct its times
+    changes: list[Any] = []               # made on the device, oldest first
+    notifications_after: int | None = None
+
+
+@app.post("/api/sync")
+def sync(body: SyncIn, authorization: str | None = Header(None)):
+    """One round trip: save the device's changes, return what it is missing.
+    See sync.py. Safe to repeat when an answer got lost."""
+    user = _user(authorization)
+    rejected = sync_module.apply_changes(db, user["id"], body.changes, body.now)
+    out = sync_module.changes_since(db, user["id"], body.since)
+    out.update(poll_notifications(body.notifications_after, authorization))
+    out.update(rejected=rejected, timezone=config["timezone"],
+               settings=prefs.merge(prefs.build_defaults(config),
+                                    db.get_settings(user["id"])),
+               me={"id": user["id"], "name": user["name"],
+                   "is_admin": bool(user.get("is_admin"))})
+    return out
 
 
 # ---------------- notification stream ----------------
@@ -182,7 +285,11 @@ def poll_notifications(after: int | None = None,
     rows = db.notifications_after(user["id"], after)
     latest = rows[-1]["id"] if rows else after
     return {"latest_id": latest,
-            "notifications": [{"title": r["title"], "body": r["body"]} for r in rows]}
+            "notifications": [{
+                "title": r["title"], "body": r["body"],
+                "task_uid": str(r["task_uid"]) if r.get("task_uid") else None,
+                "created_at": int(r["created_at"].timestamp() * 1000),
+            } for r in rows]}
 
 
 # ---------------- voice ----------------
@@ -212,19 +319,41 @@ async def transcribe(request: Request, authorization: str | None = Header(None))
 
 @app.get("/")
 def index():
-    """The web UI — a single static page, no build step."""
-    return FileResponse(STATIC_DIR / "index.html")
+    """The web UI — static files, no build step."""
+    return _static("index.html")
+
+
+def _static(name: str, media_type: str | None = None) -> FileResponse:
+    # no-cache = the browser may keep it but must ask if it changed. The type is
+    # given for scripts because Windows sometimes guesses it wrong.
+    return FileResponse(STATIC_DIR / name, media_type=media_type,
+                        headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.svg")
 def favicon():
-    return FileResponse(STATIC_DIR / "favicon.svg")
+    return _static("favicon.svg")
+
+
+@app.get("/offline.js")
+def offline_js():
+    return _static("offline.js", "text/javascript")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return _static("sw.js", "text/javascript")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return _static("manifest.webmanifest", "application/manifest+json")
 
 
 @app.get("/api/me")
 def me(authorization: str | None = Header(None)):
     user = _user(authorization)
-    return {"name": user["name"], "is_admin": bool(user.get("is_admin"))}
+    return {"id": user["id"], "name": user["name"], "is_admin": bool(user.get("is_admin"))}
 
 
 def _own_task(task_id: int, user: dict) -> dict:
@@ -383,9 +512,6 @@ def complete_task(task_id: int, authorization: str | None = Header(None)):
     return {"kind": "result", "message": messages.msg_completed(task), "ok": True}
 
 
-PRIORITIES = ("low", "medium", "high")
-
-
 class PriorityIn(BaseModel):
     priority: str
 
@@ -395,8 +521,8 @@ def set_priority(task_id: int, body: PriorityIn,
                  authorization: str | None = Header(None)):
     user = _user(authorization)
     _own_task(task_id, user)
-    if body.priority not in PRIORITIES:
-        raise HTTPException(400, f"priority must be one of: {', '.join(PRIORITIES)}")
+    if body.priority not in sync_module.PRIORITIES:
+        raise HTTPException(400, f"priority must be one of: {', '.join(sync_module.PRIORITIES)}")
     db.set_priority(task_id, body.priority)
     db.log_event(task_id, "reprioritized", {"via": "web", "priority": body.priority})
     return {"kind": "result", "message": f"Priority set to {body.priority}.", "ok": True}
@@ -416,22 +542,8 @@ def set_notes(task_id: int, body: NotesIn,
     return {"kind": "result", "message": "Notes saved.", "ok": True}
 
 
-def _clean_checklist(items) -> list[dict]:
-    """Normalize a subtask checklist: drop blanks, cap counts, coerce types."""
-    if not isinstance(items, list):
-        raise HTTPException(400, "checklist must be a list")
-    out = []
-    for it in items[:200]:                      # sane upper bound
-        if not isinstance(it, dict):
-            continue
-        text = str(it.get("text", "")).strip()[:500]
-        if text:
-            out.append({"text": text, "done": bool(it.get("done"))})
-    return out
-
-
 class ChecklistIn(BaseModel):
-    items: Any = []   # validated by _clean_checklist so bad input gives a clean 400
+    items: Any = []   # validated by clean_checklist so bad input gives a clean 400
 
 
 @app.post("/api/tasks/{task_id}/checklist")
@@ -439,7 +551,10 @@ def set_checklist(task_id: int, body: ChecklistIn,
                   authorization: str | None = Header(None)):
     user = _user(authorization)
     _own_task(task_id, user)
-    items = _clean_checklist(body.items)
+    try:
+        items = sync_module.clean_checklist(body.items)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     db.set_checklist(task_id, items)
     done = sum(1 for i in items if i["done"])
     db.log_event(task_id, "checklist", {"via": "web", "total": len(items), "done": done})

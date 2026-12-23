@@ -84,3 +84,36 @@ CREATE TABLE IF NOT EXISTS examples (
 CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON tasks (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_undelivered
     ON notifications (user_id) WHERE delivered_at IS NULL;
+
+-- ---------- offline sync (see sync.py) ----------
+-- uid: the task's permanent name. Devices invent it themselves (a UUID, a random
+--      id that never repeats), so tasks can be created without the server.
+-- sync_seq: grows with every change, so "what changed since N?" is one query.
+-- field_times: when each field last changed (milliseconds), so an edit made
+--      offline never overwrites a newer one.
+CREATE SEQUENCE IF NOT EXISTS tasks_sync_seq;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS uid UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS sync_seq BIGINT NOT NULL DEFAULT nextval('tasks_sync_seq');
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS field_times JSONB NOT NULL DEFAULT '{}';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_uid ON tasks (uid);
+CREATE INDEX IF NOT EXISTS idx_tasks_sync ON tasks (user_id, sync_seq);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS task_id INT REFERENCES tasks(id);
+
+-- A trigger (code the database runs on every UPDATE) keeps both columns right,
+-- whichever part of Plate changed the task.
+CREATE OR REPLACE FUNCTION tasks_track_changes() RETURNS trigger AS $$
+DECLARE
+    field TEXT;
+    stamp JSONB := to_jsonb(floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint);
+BEGIN
+    NEW.sync_seq := nextval('tasks_sync_seq');
+    FOREACH field IN ARRAY ARRAY['title', 'due_at', 'status', 'priority', 'notes', 'checklist'] LOOP
+        IF to_jsonb(NEW) -> field IS DISTINCT FROM to_jsonb(OLD) -> field
+           AND NEW.field_times -> field IS NOT DISTINCT FROM OLD.field_times -> field THEN
+            NEW.field_times := jsonb_set(NEW.field_times, ARRAY[field], stamp);
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE OR REPLACE TRIGGER tasks_track_changes BEFORE UPDATE ON tasks
+    FOR EACH ROW EXECUTE FUNCTION tasks_track_changes();

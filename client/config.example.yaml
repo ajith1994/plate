@@ -16,4 +16,4 @@ hotkeys:
   text_popup: "ctrl+shift+space"    # opens the typed-input popup
   push_to_talk: "ctrl+space"        # hold to record, release to transcribe
 
-poll_seconds: 15                    # how often to ask the server for reminders
+poll_seconds: 15                    # how often to sync with the server and check reminders

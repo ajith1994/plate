@@ -16,6 +16,14 @@ class ServerError(Exception):
     """Anything that should be shown to the user as an error message."""
 
 
+class Unreachable(ServerError):
+    """The server didn't answer: no connection, no VPN, or not running."""
+
+
+class ModelMissing(ServerError):
+    """The server is fine, but its language model isn't. Worth trying later."""
+
+
 class EditRejected(ServerError):
     """The server couldn't parse an edited confirmation line (retryable)."""
 
@@ -28,29 +36,38 @@ class ServerClient:
     def _request(self, method: str, path: str, json=None, data=None,
                  timeout=60) -> dict:
         try:
+            # Two limits: 4 s to connect (without the VPN it would hang for
+            # long), then `timeout` for the answer.
             r = requests.request(method, self.base + path, json=json, data=data,
-                                 headers=self.headers, timeout=timeout)
+                                 headers=self.headers, timeout=(4, timeout))
         except requests.exceptions.RequestException as e:
-            raise ServerError(
+            raise Unreachable(
                 f"Can't reach the server at {self.base} — is it running? "
                 f"({e.__class__.__name__})"
             ) from e
-        if r.status_code == 400:
-            raise EditRejected(r.json().get("detail", "The server rejected the input"))
+        try:
+            answer = r.json()
+        except ValueError:   # e.g. Tailscale's own error page: Plate isn't behind it
+            raise Unreachable(f"No Plate server at {self.base} (HTTP {r.status_code}).")
+        if r.ok:
+            return answer
+        detail = str(answer.get("detail") or f"Server error {r.status_code}")
         if r.status_code == 401:
             raise ServerError("Invalid token — check client/config.yaml")
-        if r.status_code in (404, 501, 503):
-            raise ServerError(r.json().get("detail", "Not found"))
-        r.raise_for_status()
-        return r.json()
+        raise {400: EditRejected, 503: ModelMissing}.get(r.status_code, ServerError)(detail)
 
-    def health(self) -> None:
-        self._request("GET", "/api/health", timeout=5)
+    def sync(self, since: int, now: int, changes: list[dict],
+             notifications_after: int | None) -> dict:
+        """Exchange changes and fetch new reminders (see server/sync.py)."""
+        return self._request("POST", "/api/sync", timeout=15, json={
+            "since": since, "now": now, "changes": changes,
+            "notifications_after": notifications_after})
 
-    def send_request(self, text: str, source: str = "text") -> dict:
+    def send_request(self, text: str, source: str = "text", **offline) -> dict:
+        """offline: request_id, typed_at and now, see RequestIn in server/api.py."""
         # Generous timeout: the server may be loading the LLM (cold start).
         return self._request("POST", "/api/requests",
-                             json={"text": text, "source": source}, timeout=120)
+                             json={"text": text, "source": source, **offline}, timeout=120)
 
     def confirm(self, pending_id: str, edited_line: str | None = None) -> dict:
         return self._request("POST", f"/api/pending/{pending_id}/confirm",
@@ -64,10 +81,3 @@ class ServerClient:
         Long timeout: the first call loads the model on the server."""
         return self._request("POST", "/api/transcribe", data=audio_bytes,
                              timeout=120)["text"]
-
-    def poll_notifications(self, after: int | None = None) -> dict:
-        """Notification stream with a per-device cursor. First call without
-        `after` returns just the starting cursor (latest_id); later calls
-        return anything newer. Response: {"latest_id": int, "notifications": [...]}"""
-        query = f"?after={after}" if after is not None else ""
-        return self._request("GET", "/api/notifications" + query, timeout=10)

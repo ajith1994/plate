@@ -28,13 +28,13 @@ LOG_FILE = Path(__file__).parent / "logs" / "server.log"
 
 
 class _SkipPolling(logging.Filter):
-    """Drop successful GET lines: open browser tabs poll every few seconds,
-    which would push the useful lines out of the rotating log within a day."""
+    """Drop successful GET and sync lines: every open device asks every few
+    seconds, which would push the useful lines out of the rotating log within a day."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args   # uvicorn: (client, method, path, http version, status)
-        return not (isinstance(args, tuple) and len(args) == 5
-                    and args[1] == "GET" and int(args[4]) < 400)
+        return not (isinstance(args, tuple) and len(args) == 5 and int(args[4]) < 400
+                    and (args[1] == "GET" or args[2] == "/api/sync"))
 
 
 def setup_logging() -> None:

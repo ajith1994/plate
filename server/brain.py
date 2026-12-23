@@ -31,7 +31,7 @@ import httpx
 import yaml
 from ollama import Client
 
-from models import BrainError
+from models import BrainError, UnusableReply
 
 log = logging.getLogger(__name__)
 
@@ -241,14 +241,14 @@ def roll_past_due(parsed: dict, text: str, tz: ZoneInfo,
     return parsed
 
 
-def resolve_placeholders(text: str, tz: ZoneInfo) -> str:
+def resolve_placeholders(text: str, tz: ZoneInfo, now: datetime | None = None) -> str:
     """Replace <TODAY>, <TOMORROW>, <TZ> in example JSON with real values.
 
     Examples use placeholders so they stay valid forever and for any timezone.
     <TZ> becomes the current UTC offset, e.g. "+02:00" (it changes with
     daylight saving time, so it must be computed, not hard-coded).
     """
-    now = datetime.now(tz)
+    now = now or datetime.now(tz)
     offset = now.strftime("%z")  # e.g. "+0200"
     offset = offset[:3] + ":" + offset[3:]  # -> "+02:00"
     return (text
@@ -430,8 +430,9 @@ class Brain:
 
     # ---------- parsing ----------
 
-    def _messages(self, text: str, examples: list[dict]) -> list[dict]:
-        now = datetime.now(self.tz)
+    def _messages(self, text: str, examples: list[dict],
+                  now: datetime | None = None) -> list[dict]:
+        now = now or datetime.now(self.tz)
         system = SYSTEM_PROMPT.format(
             now=now.strftime("%Y-%m-%d %H:%M"),
             weekday=now.strftime("%A"),
@@ -441,35 +442,37 @@ class Brain:
         # Few-shot: each example becomes a fake user/assistant exchange the
         # model imitates. This is how the assistant learns your phrasing.
         for ex in examples:
-            expected = resolve_placeholders(json.dumps(all_fields(ex["output"])), self.tz)
+            expected = resolve_placeholders(json.dumps(all_fields(ex["output"])), self.tz, now)
             messages.append({"role": "user", "content": ex["input"]})
             messages.append({"role": "assistant", "content": expected})
         messages.append({"role": "user", "content": text})
         return messages
 
-    def parse(self, text: str, user_id: int | None = None) -> dict:
+    def parse(self, text: str, user_id: int | None = None,
+              now: datetime | None = None) -> dict:
         """Free text in, dict like {"intent": ..., "title": ..., ...} out.
-        Raises BrainError when the model can't be reached or answers nonsense."""
+        now: when the user wrote it, if that was earlier (typed offline), so
+        "tomorrow" means the day after THAT. Raises BrainError when the model
+        can't be reached, UnusableReply when it answers nonsense."""
+        now = now.astimezone(self.tz) if now else datetime.now(self.tz)
         examples = self._relevant_examples(text, user_id)
-        messages = self._messages(text, examples)
+        messages = self._messages(text, examples, now)
         try:
             content = (self._chat_llamacpp(messages) if self.backend == "llamacpp"
                        else self._chat_ollama(messages))
         except Exception as e:
             log.error("brain: the language model did not answer: %r", e)
-            raise BrainError(
-                "The language model isn't answering, so nothing was saved. You can "
-                "still add tasks by clicking a slot in the Calendar.") from e
+            raise BrainError("The language model isn't answering right now.") from e
         # Some models (e.g. Qwen 3) may emit a <think>...</think> block first.
         content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
         try:
             parsed = tidy(json.loads(content))
         except (ValueError, AttributeError) as e:
             log.error("brain: unusable reply to %r: %r", text, content[:500])
-            raise BrainError("The language model gave an unusable answer, so nothing "
-                             "was saved. Try rephrasing.") from e
-        parsed = apply_relative_time(parsed, text, datetime.now(self.tz))
-        parsed = roll_past_due(parsed, text, self.tz)
+            raise UnusableReply("The language model gave an unusable answer, so "
+                                "nothing was saved. Try rephrasing.") from e
+        parsed = apply_relative_time(parsed, text, now)
+        parsed = roll_past_due(parsed, text, self.tz, now)
         log.info("brain: %r -> %s (examples: %d)", text, parsed, len(examples))
         return parsed
 

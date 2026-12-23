@@ -17,6 +17,7 @@ def create_task(parsed: dict, ctx: Context) -> Result:
             due_at=parsed.get("due_at"),  # may be None: open-ended to-do
             source=parsed.get("_source", "text"),
             raw_transcript=parsed.get("_raw"),
+            uid=parsed.get("_uid"),
         )
         ctx.db.log_event(task_id, "created", public(parsed))
     return Result(message=ctx.notify.msg_added(parsed), task_id=task_id)

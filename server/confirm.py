@@ -144,6 +144,7 @@ def gate(parsed: dict, ctx: Context) -> Result | PendingConfirmation:
             source=parsed.get("_source", "text"),
             raw_transcript=parsed.get("_raw"),
             status="pending_confirmation",
+            uid=parsed.get("_uid"),
         )
         ctx.db.log_event(task_id, "created", public(parsed))
         parsed["_task_id"] = task_id  # tells the handler not to insert again

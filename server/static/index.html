@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plate</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1e1e2e">
+<script>
+  // Behind a path like /plate the page needs the closing slash: without it the
+  // browser looks for its files, and works offline, one level too high.
+  if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/");
+</script>
 <style>
   :root {
     --bg: #1e1e2e; --panel: #27273a; --field: #313244; --fg: #cdd6f4;
@@ -55,7 +62,7 @@
     .rail nav { flex-direction: row; flex-wrap: wrap; gap: 2px; }
     .rail nav button { width: auto; }
     .rail nav button.active { box-shadow: inset 0 -2px 0 var(--accent); }
-    .rail .foot { margin: 0 0 0 auto; }
+    .rail .foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
     .main { padding: 14px; }
   }
   h1 { font-size: 20px; margin: 8px 0 16px; }
@@ -199,6 +206,11 @@
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
            background: var(--field); border: 1px solid var(--accent);
            padding: 10px 18px; border-radius: 10px; display: none; max-width: 90%; }
+  /* connection state */
+  #syncState { font-size: 11.5px; color: var(--dim); background: transparent; border: none;
+               padding: 2px 6px; text-align: left; }
+  #syncState.offline { color: var(--warn); }
+  .badge.waiting { color: var(--warn); }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -208,9 +220,13 @@
 <div class="wrap" id="loginWrap">
   <h1>🍽️ Plate</h1>
   <div id="login" class="card hidden">
-    <p>Paste your API token (from <code>create_user.py</code> or an admin):</p>
+    <p><b>Already signed in on another device?</b> Open Settings there, press
+      <b>Show code</b>, and type the 6 digits here.</p>
+    <p class="dim">First device? Paste your token instead (from <code>create_user.py</code> or an admin).</p>
     <div class="row">
-      <input id="tokenInput" class="grow" type="password" placeholder="token">
+      <input id="tokenInput" class="grow" inputmode="numeric" autocomplete="off"
+             autocapitalize="off" spellcheck="false" placeholder="code or token"
+             onkeydown="if(event.key==='Enter')doLogin()">
       <button class="primary" onclick="doLogin()">Sign in</button>
     </div>
     <p id="loginMsg" class="err"></p>
@@ -232,8 +248,9 @@
       <button id="tab-admin" class="hidden" onclick="showTab('admin')">Users</button>
     </nav>
     <div class="foot">
+      <button id="syncState" onclick="sync()" title="Click to sync now"></button>
       <div class="dim" id="railOverdue" style="font-size:11px;padding:0 6px"></div>
-      <button class="small" onclick="logout()">Sign out</button>
+      <button class="small" onclick="signOut()">Sign out</button>
     </div>
   </aside>
 
@@ -256,10 +273,11 @@
             <button class="primary" onclick="confirmPending()">Confirm</button>
             <button onclick="cancelPending()">Cancel</button>
           </div>
-          <p class="dim">Edit the line to refine (format: <code>Title @ 2026-07-04 15:00</code>), then Confirm.</p>
+          <p class="dim" id="editHint">Edit the line to refine (format: <code>Title @ 2026-07-04 15:00</code>), then Confirm.</p>
           <p id="pendingErr" class="err"></p>
         </div>
         <p id="reqMsg" class="dim"></p>
+        <div id="queueList"></div>
       </div>
 
       <div class="row" style="margin: 4px 0 10px">
@@ -271,7 +289,7 @@
           <option value="dismissed">Dismissed</option>
           <option value="everything">Everything</option>
         </select>
-        <button class="small" onclick="loadTasks()">Refresh</button>
+        <button class="small" onclick="sync().then(loadTasks)">Refresh</button>
       </div>
       <div id="taskList"></div>
     </div>
@@ -364,7 +382,19 @@
           <span id="settingsMsg" class="dim"></span>
         </div>
       </div>
-      <p class="dim">Reminders appear as toasts on every machine running the tray client (checked every 15 s). Outside your notification window they wait and fire when it opens.</p>
+      <p class="dim">Reminders appear as toasts on every machine running the tray client (checked every 15 s). Outside your notification window they wait and fire when it opens. Without the server, this page reminds you itself while it is open.</p>
+
+      <div class="card">
+        <div class="row">
+          <div class="grow">
+            <div style="font-weight:600">Connect another device</div>
+            <div class="dim">Get a 6-digit code, then open Plate on your phone or laptop and type it there. It signs that device in as you.</div>
+          </div>
+          <button class="small" onclick="showLoginCode()">Show code</button>
+        </div>
+        <div id="loginCode" style="font-size:32px;font-weight:700;letter-spacing:3px"></div>
+        <div id="loginCodeMsg" class="dim"></div>
+      </div>
 
       <div class="card hidden" id="restartCard">
         <div class="row">
@@ -398,6 +428,7 @@
 </div>
 <div id="toast"></div>
 
+<script src="offline.js"></script>
 <script>
 "use strict";
 let TOKEN = localStorage.getItem("va_token") || "";
@@ -424,42 +455,95 @@ const BASE = location.pathname.endsWith("/") ? location.pathname
                                              : location.pathname + "/";
 function apiURL(p) { return BASE + p.replace(/^\//, ""); }
 
-async function apiCall(path, opts = {}) {
+// Marks errors that mean "the server is out of reach", not "the server said no".
+class OfflineError extends Error {
+  constructor() { super("The server is out of reach. This needs a connection."); }
+}
+async function apiCall(path, opts = {}, waitMs = 120000) {
   opts.headers = Object.assign({"Authorization": "Bearer " + TOKEN,
                                 "Content-Type": "application/json"}, opts.headers);
-  const r = await fetch(apiURL(path), opts);
+  // Without the VPN a request may hang for minutes, so stop waiting ourselves.
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), waitMs);
+  let r, data;
+  try {
+    r = await fetch(apiURL(path), {...opts, signal: stop.signal});
+    data = await r.json().catch(() => null);
+  } catch (e) { setOnline(false); throw new OfflineError(); }
+  finally { clearTimeout(timer); }
   if (r.status === 401) { logout(); throw new Error("Signed out — token invalid"); }
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || ("Error " + r.status));
+  // Tailscale answers 502 or 504 itself when Plate isn't running behind it.
+  if (data === null) { setOnline(false); throw new OfflineError(); }
+  if (!r.ok) throw Object.assign(new Error(data.detail || ("Error " + r.status)),
+                                 {status: r.status});
   return data;
 }
 
 // ---------- login ----------
 async function doLogin() {
-  TOKEN = $("tokenInput").value.trim();
+  const typed = $("tokenInput").value.trim();
+  $("loginMsg").textContent = "";
   try {
+    TOKEN = /^\d{3}[ -]?\d{3}$/.test(typed)
+      ? (await apiCall("/api/login", {method: "POST", body: JSON.stringify({code: typed})}, 10000)).token
+      : typed;
     const me = await apiCall("/api/me");
     localStorage.setItem("va_token", TOKEN);
-    boot(me);
+    $("tokenInput").value = "";
+    await boot(me);
   } catch (e) { $("loginMsg").textContent = e.message; }
 }
-function logout() {
-  localStorage.removeItem("va_token"); TOKEN = "";
+function logout() {   // the local copy stays: unsent changes survive a new sign-in
+  localStorage.removeItem("va_token"); localStorage.removeItem("plate_me"); TOKEN = "";
+  clearInterval(syncTimer); syncTimer = null;
   $("appView").classList.add("hidden");
   $("loginWrap").classList.remove("hidden");
   $("login").classList.remove("hidden");
 }
-function boot(me) {
-  $("loginWrap").classList.add("hidden");
-  $("login").classList.add("hidden");
-  $("appView").classList.remove("hidden");
+async function signOut() {
+  const n = Local.waiting;
+  if (!confirm(n ? `${n} change(s) haven't reached the server yet and will be LOST. Sign out anyway?`
+                 : "Sign out and remove your tasks from this device? They stay on the server.")) return;
+  logout();
+  await Local.destroy();
+}
+let ME = null;
+function setMe(me) {
+  ME = me;
+  localStorage.setItem("plate_me", JSON.stringify(me));   // to open offline
   $("who").textContent = "signed in as " + me.name;
   $("tab-admin").classList.toggle("hidden", !me.is_admin);
   $("restartCard").classList.toggle("hidden", !me.is_admin);
+}
+async function boot(me) {
+  await Local.open(me.id);
+  Local.onChange = () => { softRefresh(); renderQueue(); };
+  setMe(me);
+  $("loginWrap").classList.add("hidden");
+  $("login").classList.add("hidden");
+  $("appView").classList.remove("hidden");
   showTab("tasks");
-  startNotifications();
-  refreshCounts();
-  setInterval(refreshCounts, 60000);
+  renderQueue(); refreshCounts(); showState();
+  startSync();
+}
+
+// Settings > Connect another device: show a code to type there.
+let codeTimer = null;
+async function showLoginCode() {
+  clearInterval(codeTimer);
+  try {
+    const r = await apiCall("/api/login/code", {method: "POST", body: "{}"}, 10000);
+    const end = Date.now() + r.seconds * 1000;
+    $("loginCode").textContent = r.code.slice(0, 3) + " " + r.code.slice(3);
+    const tick = () => {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+      $("loginCodeMsg").textContent = left
+        ? `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} more.`
+        : "Expired. Press the button for a new one.";
+      if (!left) { $("loginCode").textContent = ""; clearInterval(codeTimer); }
+    };
+    tick(); codeTimer = setInterval(tick, 1000);
+  } catch (e) { $("loginCode").textContent = ""; $("loginCodeMsg").textContent = e.message; }
 }
 
 // ---------- live counts in the rail ----------
@@ -468,22 +552,18 @@ function setCount(id, n, cls) {
   el.textContent = n;
   el.className = "count " + (cls || "") + (n ? "" : " hidden");
 }
-async function refreshCounts() {
-  try {
-    const [today, overdue, reviews] = await Promise.all([
-      apiCall("/api/tasks?filter=today"),
-      apiCall("/api/tasks?filter=overdue"),
-      apiCall("/api/reviews"),
-    ]);
-    setCount("countToday", today.tasks.length, "accent");
-    setCount("countReview", reviews.reviews.length, "");
-    const n = overdue.tasks.length;
-    $("railOverdue").innerHTML = n
-      ? `<span class="count err">${n}</span> overdue —
-         <a href="#" style="color:var(--err)"
-            onclick="showTab('tasks');$('filterSel').value='overdue';loadTasks();return false">show</a>`
-      : "";
-  } catch (e) { /* offline: leave the last known counts */ }
+function refreshCounts() {
+  setCount("countToday", Lists.filter("today").length, "accent");
+  const n = Lists.filter("overdue").length;
+  $("railOverdue").innerHTML = n
+    ? `<span class="count err">${n}</span> overdue —
+       <a href="#" style="color:var(--err)"
+          onclick="showTab('tasks');$('filterSel').value='overdue';loadTasks();return false">show</a>`
+    : "";
+}
+async function refreshReviewCount() {
+  try { setCount("countReview", (await apiCall("/api/reviews")).reviews.length, ""); }
+  catch (e) { /* out of reach: keep the last number */ }
 }
 
 async function restartServer() {
@@ -508,39 +588,92 @@ async function restartServer() {
   }, 2000);
 }
 
-// ---------- reminder notifications (browser) ----------
-// Same stream the tray client reads, with this tab's own cursor — every
-// device gets every reminder once. Uses system notifications if allowed,
-// otherwise the in-page toast.
-let notifCursor = null;
-let notifTimer = null;
-function startNotifications() {
-  if (notifTimer) return;
+// ---------- sync with the server ----------
+// Every 15 s, and right after each change: send what changed here, fetch what
+// changed elsewhere, plus new reminders. See offline.js and server/sync.py.
+let online = navigator.onLine;
+let syncTimer = null, syncing = null, syncAgain = false, lastContact = 0;
+let notifCursor = null;   // every device reads the reminder stream with its own cursor
+function setOnline(yes) {
+  online = yes;
+  if (yes) { lastContact = Date.now(); Reminders.cameBack(); } else Reminders.wentOffline();
+  showState();
+}
+function showState() {
+  const n = Local.waiting, el = $("syncState");
+  el.classList.toggle("offline", !online);
+  el.textContent = (online ? "● Connected" : "○ Offline") +
+                   (n ? ` · ${n} change${n === 1 ? "" : "s"} waiting` : "");
+}
+function startSync() {
   if ("Notification" in window && Notification.permission === "default") {
     Notification.requestPermission();
   }
-  pollNotifs();
-  notifTimer = setInterval(pollNotifs, 15000);
+  sync(); refreshReviewCount();
+  clearInterval(syncTimer);
+  syncTimer = setInterval(() => {
+    sync();
+    if (!online) Reminders.check(notify);
+    refreshCounts();   // tasks become overdue by themselves
+  }, 15000);
 }
-async function pollNotifs() {
-  try {
-    const q = notifCursor === null ? "" : "?after=" + notifCursor;
-    const data = await apiCall("/api/notifications" + q);
+window.addEventListener("online", () => { if (TOKEN) sync(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && TOKEN) sync();
+});
+function sync() {   // one at a time; a call during a running sync adds one more round
+  if (syncing) { syncAgain = true; return syncing; }
+  const oneTab = navigator.locks   // and one tab at a time
+    ? f => navigator.locks.request("plate-sync", f) : f => f();
+  syncing = oneTab(syncRounds).catch(e => {
+    if (!(e instanceof OfflineError)) console.error("sync", e);
+  }).finally(() => { syncing = null; showState(); });
+  return syncing.then(() => { if (online) processQueue(); });
+}
+async function syncRounds() {
+  await Local.load();   // another tab may have synced meanwhile
+  do {
+    syncAgain = false;
+    const sent = Local.outbox.slice(0, 200);
+    const r = await apiCall("/api/sync", {method: "POST", body: JSON.stringify({
+      since: Local.meta.cursor || 0, now: Date.now(), changes: sent,
+      notifications_after: notifCursor})}, 10000);
+    await Local.applySync(sent, r);
+    setOnline(true);
+    setMe(r.me);
+    for (const x of r.rejected) toast("One change could not be saved: " + x.reason, 1);
     if (notifCursor !== null) {
-      for (const n of data.notifications) {
-        if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("Plate — " + n.title, {body: n.body});
-        } else {
-          toast(n.title + ": " + n.body);
-        }
-      }
-      if (data.notifications.length) {
-        refreshCounts();
-        if (!$("view-tasks").classList.contains("hidden")) loadTasks();
-      }
+      for (const n of Reminders.worthShowing(r.notifications)) notify(n.title, n.body);
     }
-    notifCursor = data.latest_id;
-  } catch (e) { /* server briefly unreachable — try again next tick */ }
+    notifCursor = r.latest_id;
+    if (r.tasks.length || sent.length || r.reset) softRefresh();
+    if (r.more || Local.outbox.length) syncAgain = true;
+  } while (syncAgain);
+}
+// Change a task here and now; the server hears about it when it can.
+async function changeTask(id, fields, create) {
+  await Local.change(id, fields, create);
+  showState();
+  refreshCounts();
+  sync();
+}
+// Redraw, unless that would wipe something you are typing.
+function softRefresh() {
+  refreshCounts();
+  if (!$("view-calendar").classList.contains("hidden")) {
+    if ($("quickAdd").classList.contains("hidden")) refreshCal(true);
+  } else if (!document.querySelector(".task-card.open, .task-card.editing")) loadTasks();
+}
+async function notify(title, body) {
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {   // Android only allows notifications through the service worker
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg?.active) await reg.showNotification("Plate — " + title, {body, icon: "favicon.svg"});
+      else new Notification("Plate — " + title, {body});
+      return;
+    } catch (e) { /* use the in-page message */ }
+  }
+  toast(title + ": " + body);
 }
 
 // ---------- tabs ----------
@@ -560,7 +693,7 @@ function showTab(name) {
 let calYear = 0, calMonth = 0, calSelectedDay = null, calTasks = [];
 let calView = localStorage.getItem("plate_calview") || "week";
 let weekStart = null;          // Date of the shown week's Monday
-let weekData = null;           // /api/week payload
+let weekData = null;           // {tasks, dateless} of the shown week
 let miniYear = 0, miniMonth = 0;
 const MONTHS = ["January","February","March","April","May","June","July",
                 "August","September","October","November","December"];
@@ -585,8 +718,12 @@ function setCalView(v) {
   $("calDayTitle").textContent = ""; $("calDayList").innerHTML = "";
   refreshCal();
 }
-function refreshCal() {
-  if (calView === "week") loadWeek(); else loadCalendar();
+function refreshCal(keepScroll) {
+  if (calView === "week") loadWeek(keepScroll); else loadCalendar();
+}
+const isoDay = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+function monthTasks(y, m) {
+  return Lists.between(isoDay(y, m, 1), m === 12 ? isoDay(y + 1, 1, 1) : isoDay(y, m + 1, 1));
 }
 function calToday() {
   const d = new Date();
@@ -623,11 +760,8 @@ function pdot(t) {
   const p = t.priority || "medium";
   return p === "medium" ? "" : `<span class="pdot ${p}">●</span>`;
 }
-async function loadCalendar() {
-  const data = await apiCall(`/api/calendar?year=${calYear}&month=${calMonth}`)
-    .catch(e => (toast(e.message, 1), null));
-  if (!data) return;
-  calTasks = data.tasks;
+function loadCalendar() {
+  calTasks = monthTasks(calYear, calMonth);
   $("calTitle").textContent = `${MONTHS[calMonth - 1]} ${calYear}`;
 
   const byDay = {};
@@ -661,11 +795,10 @@ async function loadCalendar() {
 }
 
 // ---------- week view ----------
-async function loadWeek() {
+function loadWeek(keepScroll) {
   const startIso = isoDate(weekStart);
-  const data = await apiCall("/api/week?start=" + startIso)
-    .catch(e => (toast(e.message, 1), null));
-  if (!data) return;
+  const data = {tasks: Lists.between(startIso, Clock.addDays(startIso, 7)),
+                dateless: Lists.dateless()};
   weekData = data;
 
   const end = new Date(weekStart); end.setDate(end.getDate() + 6);
@@ -724,10 +857,11 @@ async function loadWeek() {
   $("weekGrid").innerHTML = grid;
 
   positionNowLine();
-  // scroll to just before the first task, or to 07:00
-  const first = data.tasks.length
-    ? Math.min(...data.tasks.map(t => t.hour)) : 8;
-  $("weekScroll").scrollTop = Math.max(0, (first - 1) * HOUR_PX);
+  if (keepScroll !== true) {   // to just before the first task, or to 07:00
+    const first = data.tasks.length
+      ? Math.min(...data.tasks.map(t => t.hour)) : 8;
+    $("weekScroll").scrollTop = Math.max(0, (first - 1) * HOUR_PX);
+  }
 
   renderMini();
 }
@@ -749,10 +883,10 @@ function weekShowDate(dateStr) {
     const active = t.status === "open" || t.status === "snoozed";
     const closed = t.status === "done" || t.status === "cancelled";
     const buttons = active ? `
-      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
-      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
-      : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
+      <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
+      : closed ? `<button class="small" onclick="taskAction('${t.id}', 'reopen')">Reopen</button>` : "";
     return `
     <div class="card row">
       <div class="grow">
@@ -783,11 +917,11 @@ function slotClick(event, dateStr) {
 function quickAddHide() { $("quickAdd").classList.add("hidden"); }
 async function quickAddSave() {
   try {
-    const r = await apiCall("/api/tasks", {method: "POST",
-      body: JSON.stringify({edited_line: $("quickAddInput").value.trim()})});
-    toast(r.message);
+    const t = parseLine($("quickAddInput").value.trim());
+    await changeTask(Local.newId(), t, true);
+    toast(`Added — ${t.title} — ${Clock.label(t.due_at)}`);
     quickAddHide();
-    loadWeek();
+    loadWeek(true);
   } catch (e) { $("quickAddMsg").textContent = e.message; }
 }
 
@@ -798,10 +932,8 @@ function miniNav(step) {
   if (miniMonth === 13) { miniMonth = 1; miniYear++; }
   renderMini();
 }
-async function renderMini() {
-  const data = await apiCall(`/api/calendar?year=${miniYear}&month=${miniMonth}`)
-    .catch(() => null);
-  const busy = new Set((data?.tasks || []).map(t => t.day));
+function renderMini() {
+  const busy = new Set(monthTasks(miniYear, miniMonth).map(t => t.day));
   $("miniTitle").textContent = `${MONTHS[miniMonth - 1].slice(0,3)} ${miniYear}`;
 
   const todayIso = isoDate(new Date());
@@ -826,8 +958,8 @@ async function renderMini() {
 }
 function miniJump(iso) {
   weekStart = mondayOf(new Date(iso));
-  loadWeek().then?.(() => {});
-  setTimeout(() => weekShowDate(iso), 300);
+  loadWeek();
+  weekShowDate(iso);
 }
 function calShowDay(day) {
   calSelectedDay = day;
@@ -843,10 +975,10 @@ function calShowDay(day) {
     const active = t.status === "open" || t.status === "snoozed";
     const closed = t.status === "done" || t.status === "cancelled";
     const buttons = active ? `
-      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
-      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
-      : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
+      <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
+      : closed ? `<button class="small" onclick="taskAction('${t.id}', 'reopen')">Reopen</button>` : "";
     return `
     <div class="card row">
       <div class="grow">
@@ -862,14 +994,16 @@ const SETTING_KEYS = ["notify_from", "notify_until", "remind_lead_minutes",
                       "reremind_minutes", "reremind_max", "nudges_enabled",
                       "nudge_first_hours", "nudge_backoff"];
 async function loadSettings() {
-  const data = await apiCall("/api/settings").catch(e => (toast(e.message, 1), null));
-  if (!data) return;
+  let settings = Local.meta.settings;   // the copy from the last sync
+  try { settings = (await apiCall("/api/settings", {}, 5000)).settings; } catch (e) { /* offline */ }
+  if (!settings) return;
   for (const k of SETTING_KEYS) {
     const el = $("s_" + k);
-    if (el.type === "checkbox") el.checked = !!data.settings[k];
-    else el.value = data.settings[k];
+    if (el.type === "checkbox") el.checked = !!settings[k];
+    else el.value = settings[k];
   }
-  $("settingsMsg").textContent = "";
+  $("settingsMsg").textContent = online ? "" : "Offline: you can look, but saving needs the server.";
+  $("settingsMsg").className = "dim";
 }
 async function saveSettings() {
   const settings = {};
@@ -893,32 +1027,32 @@ function taskBadges(t) {
   if (t.status === "snoozed") b += '<span class="badge snoozed">snoozed</span> ';
   if (t.status === "done") b += '<span class="badge done">done</span> ';
   if (t.status === "cancelled") b += '<span class="badge cancelled">dismissed</span> ';
+  if (t.waiting) b += '<span class="badge waiting" title="Saved on this device, not yet on the server">not synced</span> ';
   if (t.status === "pending_confirmation") b += '<span class="badge">pending</span> ';
   return b;
 }
-async function loadTasks() {
-  const data = await apiCall("/api/tasks?filter=" + $("filterSel").value).catch(e => (toast(e.message, 1), null));
-  if (!data) return;
-  TASKS = Object.fromEntries(data.tasks.map(t => [t.id, t]));
-  $("taskList").innerHTML = data.tasks.map(t => renderTaskCard(t)).join("")
+function loadTasks() {
+  const tasks = Lists.filter($("filterSel").value);
+  TASKS = Object.fromEntries(tasks.map(t => [t.id, t]));
+  $("taskList").innerHTML = tasks.map(t => renderTaskCard(t)).join("")
     || '<p class="dim">Nothing here — you\'re all clear.</p>';
 }
 
 function prioritySelect(t) {
   const opt = p => `<option value="${p}"${t.priority === p ? " selected" : ""}>${p}</option>`;
   return `<select class="prio prio-${t.priority}" title="Priority"
-            onchange="setPriority(${t.id}, this.value)">
+            onchange="setPriority('${t.id}', this.value)">
             ${opt("high")}${opt("medium")}${opt("low")}</select>`;
 }
 function renderTaskCard(t) {
   const active = t.status === "open" || t.status === "snoozed";
   const closed = t.status === "done" || t.status === "cancelled";
   const buttons = active ? `
-      <button class="small" onclick="taskAction(${t.id}, 'complete')">Done</button>
-      <button class="small" onclick="taskAction(${t.id}, 'snooze')">Snooze 1h</button>
-      <button class="small" onclick="editTask(${t.id})">Edit</button>
-      <button class="small" onclick="taskAction(${t.id}, 'dismiss')">Dismiss</button>`
-    : closed ? `<button class="small" onclick="taskAction(${t.id}, 'reopen')">Reopen</button>` : "";
+      <button class="small" onclick="taskAction('${t.id}', 'complete')">Done</button>
+      <button class="small" onclick="taskAction('${t.id}', 'snooze')">Snooze 1h</button>
+      <button class="small" onclick="editTask('${t.id}')">Edit</button>
+      <button class="small" onclick="taskAction('${t.id}', 'dismiss')">Dismiss</button>`
+    : closed ? `<button class="small" onclick="taskAction('${t.id}', 'reopen')">Reopen</button>` : "";
   const hasNotes = (t.notes || "").trim().length > 0;
   const cl = t.checklist || [];
   const prog = cl.length ? ` ${cl.filter(s => s.done).length}/${cl.length}` : "";
@@ -926,7 +1060,7 @@ function renderTaskCard(t) {
   return `
     <div class="card task-card prio-${t.priority}" id="task-${t.id}">
       <div class="row">
-        <div class="grow task-head" onclick="toggleNotes(${t.id})"
+        <div class="grow task-head" onclick="toggleNotes('${t.id}')"
              title="Click to open subtasks & notes">
           <div><span class="caret">▸</span><span class="thtitle">${esc(t.title)}</span><span class="prog" id="prog-${t.id}">${prog}</span>
             ${taskBadges(t)}${hasNotes ? '<span class="notes-flag" title="has notes">📝</span>' : ""}</div>
@@ -940,22 +1074,22 @@ function renderTaskCard(t) {
         <div id="subitems-${t.id}">${subItemsHtml(t.id)}</div>
         <div class="row" style="margin-top:6px">
           <input id="subInput-${t.id}" class="grow" placeholder="Add a subtask…"
-                 onkeydown="if(event.key==='Enter')addSub(${t.id})">
+                 onkeydown="if(event.key==='Enter')addSub('${t.id}')">
           <button class="small note-mic" id="subMic-${t.id}"
-                  onclick="recordSubtask(${t.id})" title="Dictate a subtask">🎤</button>
-          <button class="small primary" onclick="addSub(${t.id})">Add</button>
+                  onclick="recordSubtask('${t.id}')" title="Dictate a subtask">🎤</button>
+          <button class="small primary" onclick="addSub('${t.id}')">Add</button>
           <span class="dim" id="subMsg-${t.id}"></span>
         </div>
         <div id="subprompt-${t.id}" class="subprompt${allSubsDone ? "" : " hidden"}">
-          All subtasks done — <button class="small primary" onclick="taskAction(${t.id}, 'complete')">mark task done</button>
+          All subtasks done — <button class="small primary" onclick="taskAction('${t.id}', 'complete')">mark task done</button>
         </div>
         <div class="dim sect-label" style="margin-top:14px">NOTES</div>
         <textarea id="notesText-${t.id}" oninput="autoGrow(this)"
                   placeholder="Add notes to track this task…">${esc(t.notes || "")}</textarea>
         <div class="row" style="margin-top:6px">
           <button class="small note-mic" id="noteMic-${t.id}"
-                  onclick="recordNote(${t.id})" title="Dictate a note">🎤</button>
-          <button class="small primary" onclick="saveNotes(${t.id})">Save notes</button>
+                  onclick="recordNote('${t.id}')" title="Dictate a note">🎤</button>
+          <button class="small primary" onclick="saveNotes('${t.id}')">Save notes</button>
           <span class="dim" id="notesMsg-${t.id}"></span>
         </div>
       </div>
@@ -964,9 +1098,8 @@ function renderTaskCard(t) {
 
 async function setPriority(id, priority) {
   try {
-    const r = await apiCall(`/api/tasks/${id}/priority`,
-      {method: "POST", body: JSON.stringify({priority})});
-    toast(r.message);
+    await changeTask(id, {priority});
+    toast(`Priority set to ${priority}.`);
     const card = $("task-" + id);
     if (card) card.className = card.className.replace(/prio-\w+/, "prio-" + priority);
     const sel = card && card.querySelector("select.prio");
@@ -991,14 +1124,16 @@ function toggleNotes(id) {
 }
 async function saveNotes(id) {
   try {
-    await apiCall(`/api/tasks/${id}/notes`,
-      {method: "POST", body: JSON.stringify({notes: $("notesText-" + id).value})});
-    if (TASKS[id]) TASKS[id].notes = $("notesText-" + id).value;
+    await changeTask(id, {notes: $("notesText-" + id).value});
     toast("Notes saved.");
     loadTasks();
   } catch (e) { $("notesMsg-" + id).textContent = e.message; }
 }
 
+function voiceError(e) {   // fetch throws a TypeError when it can't connect
+  return e instanceof TypeError ? "Voice needs the server, which is out of reach. You can type instead."
+                                : e.message;
+}
 // Generic dictation into any target (reuses the local /api/transcribe).
 let activeRec = null;
 async function dictate(btn, msg, onText) {
@@ -1024,7 +1159,7 @@ async function dictate(btn, msg, onText) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || ("Error " + r.status));
       onText(d.text, msg);
-    } catch (e) { msg.textContent = e.message; }
+    } catch (e) { msg.textContent = voiceError(e); }
     activeRec = null;
   };
   rec.start();
@@ -1053,9 +1188,9 @@ function subItemsHtml(id) {
   if (!items.length) return '<div class="dim" style="font-size:12px">No subtasks yet.</div>';
   return items.map((s, i) => `
     <label class="subitem${s.done ? " done" : ""}">
-      <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSub(${id}, ${i})">
+      <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSub('${id}', ${i})">
       <span>${esc(s.text)}</span>
-      <button class="subdel" onclick="delSub(${id}, ${i})" title="Remove">×</button>
+      <button class="subdel" onclick="delSub('${id}', ${i})" title="Remove">×</button>
     </label>`).join("");
 }
 function refreshSubs(id) {
@@ -1069,8 +1204,7 @@ function refreshSubs(id) {
 }
 async function saveChecklist(id) {
   try {
-    await apiCall(`/api/tasks/${id}/checklist`,
-      {method: "POST", body: JSON.stringify({items: checklistOf(id)})});
+    await changeTask(id, {checklist: checklistOf(id)});
   } catch (e) { toast(e.message, 1); }
 }
 function toggleSub(id, i) {
@@ -1089,9 +1223,10 @@ function addSub(id) {
 // ---------- inline task editing ----------
 function editTask(id) {
   const card = $("task-" + id);
+  card.classList.add("editing");
   card.innerHTML = `
     <input id="edit-${id}" class="grow">
-    <button class="small primary" onclick="saveEdit(${id})">Save</button>
+    <button class="small primary" onclick="saveEdit('${id}')">Save</button>
     <button class="small" onclick="loadTasks()">Cancel</button>
     <div class="err" id="editmsg-${id}" style="width:100%"></div>`;
   const input = $("edit-" + id);
@@ -1104,70 +1239,142 @@ function editTask(id) {
 }
 async function saveEdit(id) {
   try {
-    const r = await apiCall(`/api/tasks/${id}`, {method: "PUT",
-      body: JSON.stringify({edited_line: $("edit-" + id).value})});
-    toast(r.message);
+    const line = $("edit-" + id).value.trim();
+    if (line !== TASKS[id].editable) {
+      const t = parseLine(line);
+      await changeTask(id, t);
+      toast(`Updated — ${t.title} — ${Clock.label(t.due_at)}`);
+    }
     loadTasks();
   } catch (e) {
     $("editmsg-" + id).textContent = e.message;
   }
 }
 async function taskAction(id, action) {
+  const t = Local.task(id);
+  if (!t) return;
+  const until = Clock.iso(Date.now() + 3600000);
+  const [fields, message] = {
+    complete: [{status: "done"}, `Done: ${t.title}`],
+    snooze: [{status: "snoozed", due_at: until}, `Snoozed: ${t.title} — until ${Clock.label(until)}`],
+    dismiss: [{status: "cancelled"}, `Dismissed: ${t.title}`],
+    reopen: [{status: "open"}, `Reopened: ${t.title}`],
+  }[action];
   try {
-    const r = await apiCall(`/api/tasks/${id}/${action}`, {method: "POST", body: "{}"});
-    toast(r.message);
+    await changeTask(id, fields);
+    toast(message);
     // refresh whichever view is showing
-    if (!$("view-calendar").classList.contains("hidden")) refreshCal();
+    if (!$("view-calendar").classList.contains("hidden")) refreshCal(true);
     else loadTasks();
-    refreshCounts();
   } catch (e) { toast(e.message, 1); }
 }
 
 // ---------- natural-language requests (same pipeline as the popup) ----------
+// Reading a sentence needs the model on the server. Out of reach, it waits in the
+// queue with the time you wrote it, so "tomorrow" keeps its meaning.
+const SAVED_FOR_LATER = "Saved on this device. I'll read it when the server is back.";
 async function sendRequest() {
   const text = $("reqInput").value.trim();
   if (!text) return;
+  const item = {id: Local.newId(), text, typed_at: Date.now()};
   $("reqMsg").textContent = "Thinking…"; $("reqMsg").className = "dim";
-  try {
-    const r = await apiCall("/api/requests", {method: "POST",
-                            body: JSON.stringify({text, source: "web"})});
-    if (r.kind === "pending") {
-      PENDING = r;
-      $("pendingPreview").textContent = r.preview;
-      $("editLine").value = r.editable ?? "";
-      $("editLine").parentElement.classList.toggle("hidden", r.editable === null);
-      $("pendingErr").textContent = "";
-      $("pendingBox").classList.remove("hidden");
-      $("reqMsg").textContent = "";
-    } else {
-      finishRequest(r);
-    }
-  } catch (e) { $("reqMsg").textContent = e.message; $("reqMsg").className = "err"; }
+  // Not heard from the server for a while? Ask first, instead of waiting long.
+  if (!online || Date.now() - lastContact > 20000) {
+    try { await apiCall("/api/health", {}, 4000); setOnline(true); } catch (e) { /* offline */ }
+  }
+  if (!online) return saveForLater(item);
+  try { showAnswer(await ask(item), null); }
+  catch (e) {
+    if (e instanceof OfflineError || e.status === 503) return saveForLater(item);
+    $("reqMsg").textContent = e.message; $("reqMsg").className = "err";
+  }
 }
-async function confirmPending() {
+function ask(item) {   // the id lets the server recognise a sentence sent twice
+  return apiCall("/api/requests", {method: "POST", body: JSON.stringify({
+    text: item.text, source: "web", request_id: item.id,
+    typed_at: item.typed_at, now: Date.now()})});
+}
+async function saveForLater(item) {
+  await Local.putQueue(item);
+  $("reqInput").value = "";
+  $("reqMsg").textContent = SAVED_FOR_LATER; $("reqMsg").className = "ok";
+  renderQueue(); showState();
+}
+function showAnswer(r, item) {   // item: set when it comes from the queue
+  if (r.kind !== "pending") return finishRequest(r, item);
+  PENDING = {...r, item};
+  $("pendingPreview").textContent = (item ? `Written ${Clock.label(Clock.iso(item.typed_at))}: “${item.text}” → ` : "") + r.preview;
+  $("editLine").value = r.editable ?? "";
+  for (const id of ["editLine", "editHint"]) $(id).classList.toggle("hidden", r.editable === null);
+  $("pendingErr").textContent = "";
+  $("pendingBox").classList.remove("hidden");
+  $("reqMsg").textContent = "";
+}
+async function answerPending(path, body) {
   if (!PENDING) return;
+  const {pending_id, item} = PENDING;
+  try {
+    const r = await apiCall(`/api/pending/${pending_id}/${path}`,
+                            {method: "POST", body: JSON.stringify(body)});
+    finishRequest(r, item);
+  } catch (e) {
+    if (e.status !== 404) { $("pendingErr").textContent = e.message; return; }  // fix, retry
+    // Too late: it was confirmed by itself. From the queue: ask the server again.
+    if (item) { PENDING = null; $("pendingBox").classList.add("hidden"); processQueue(); }
+    else finishRequest({ok: false, message: e.message}, null);
+  }
+}
+function confirmPending() {
   const line = $("editLine").value.trim();
-  const edited = (PENDING.editable !== null && line !== PENDING.editable) ? line : null;
-  try {
-    const r = await apiCall(`/api/pending/${PENDING.pending_id}/confirm`,
-                            {method: "POST", body: JSON.stringify({edited_line: edited})});
-    finishRequest(r);
-  } catch (e) { $("pendingErr").textContent = e.message; }   // 400 = fix the line, retry
+  const edited = (PENDING && PENDING.editable !== null && line !== PENDING.editable) ? line : null;
+  return answerPending("confirm", {edited_line: edited});
 }
-async function cancelPending() {
-  if (!PENDING) return;
-  try {
-    const r = await apiCall(`/api/pending/${PENDING.pending_id}/cancel`, {method: "POST", body: "{}"});
-    finishRequest(r);
-  } catch (e) { $("pendingErr").textContent = e.message; }
-}
-function finishRequest(r) {
+function cancelPending() { return answerPending("cancel", {}); }
+async function finishRequest(r, item) {
   PENDING = null;
   $("pendingBox").classList.add("hidden");
-  $("reqInput").value = "";
   $("reqMsg").textContent = r.message; $("reqMsg").className = r.ok ? "ok" : "err";
-  loadTasks();
-  refreshCounts();
+  if (item) { await Local.dropQueue(item.id); renderQueue(); }
+  else $("reqInput").value = "";
+  await sync();
+}
+
+// ---------- sentences waiting for the server ----------
+let processing = false, queueRetryAt = 0;
+async function processQueue() {   // one by one: each may need your confirmation
+  if (PENDING?.item && Local.task(PENDING.item.id)
+      && Local.task(PENDING.item.id).status !== "pending_confirmation") {
+    // Nobody answered, so the server confirmed it after its timeout. Next one.
+    return finishRequest({ok: true, message: "Saved: " + Local.task(PENDING.item.id).title},
+                         PENDING.item);
+  }
+  const item = Local.queue.find(q => !q.error);
+  if (processing || PENDING || !item || Date.now() < queueRetryAt) return;
+  processing = true;
+  try { showAnswer(await ask(item), item); }
+  catch (e) {
+    if (e.status === 503) queueRetryAt = Date.now() + 60000;   // the model is missing
+    else if (!(e instanceof OfflineError)) { await Local.putQueue({...item, error: e.message}); renderQueue(); }
+  } finally { processing = false; }
+}
+function renderQueue() {
+  $("queueList").innerHTML = Local.queue.map(q => `
+    <div class="row" style="margin-top:8px">
+      <span class="badge waiting">${q.error ? "not understood" : "waiting"}</span>
+      <span class="grow">${esc(q.text)}
+        <span class="${q.error ? "err" : "dim"}">${q.error ? esc(q.error) : Clock.label(Clock.iso(q.typed_at))}</span></span>
+      <button class="small" onclick="editQueued('${escAttr(q.id)}')">Edit</button>
+      <button class="small" onclick="removeQueued('${escAttr(q.id)}')">Remove</button>
+    </div>`).join("");
+}
+async function removeQueued(id) {
+  if (PENDING?.item?.id === id) return cancelPending();
+  await Local.dropQueue(id); renderQueue(); showState();
+}
+async function editQueued(id) {
+  const q = Local.queue.find(x => x.id === id);
+  await removeQueued(id);
+  if (q) { $("reqInput").value = q.text; $("reqInput").focus(); }
 }
 
 // ---------- voice input ----------
@@ -1259,7 +1466,7 @@ async function toggleMic() {
       $("reqMsg").textContent = "Heard you — review the text, then press Send.";
       $("reqInput").focus();
     } catch (e) {
-      $("reqMsg").textContent = e.message; $("reqMsg").className = "err";
+      $("reqMsg").textContent = voiceError(e); $("reqMsg").className = "err";
     }
   };
   recorder.start();
@@ -1326,11 +1533,13 @@ async function createUser() {
 
 // ---------- start ----------
 (async () => {
-  // point the favicon at the current mount (works under /plate too)
-  const fav = document.querySelector('link[rel="icon"]');
-  if (fav) fav.href = apiURL("favicon.svg");
+  // Lets the page open without the server. Browsers allow it on https and localhost.
+  navigator.serviceWorker?.register("sw.js").catch(e => console.warn("No offline start:", e));
+  const known = JSON.parse(localStorage.getItem("plate_me") || "null");
+  if (TOKEN && known?.id) { await boot(known); return; }   // opens at once, then syncs
   if (TOKEN) {
-    try { boot(await apiCall("/api/me")); return; } catch (e) { /* fall through */ }
+    try { await boot(await apiCall("/api/me", {}, 10000)); return; }
+    catch (e) { $("loginMsg").textContent = e.message; }
   }
   $("login").classList.remove("hidden");
 })();

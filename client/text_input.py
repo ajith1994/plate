@@ -17,7 +17,8 @@ import math
 import threading
 import tkinter as tk
 
-from api_client import EditRejected, ServerClient, ServerError
+from api_client import EditRejected, ServerError
+from offline import OfflineClient
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ WAVE_BARS = 76             # more, thinner bars = a finer, less blocky waveform
 
 
 class TextPopup:
-    def __init__(self, root: tk.Tk, post, client: ServerClient):
+    def __init__(self, root: tk.Tk, post, client: OfflineClient):
         self.root = root
         self.post = post          # post(fn): run fn on the UI thread
         self.client = client
@@ -50,6 +51,37 @@ class TextPopup:
         self._wave_job = None
 
     # ---------- window ----------
+
+    def open(self) -> None:
+        """Opened by the user: show the popup, and first ask what is still
+        waiting from when the server was out of reach."""
+        self.show()
+        if self.pending is not None or self.entry.get().strip():
+            return
+
+        def work():   # may talk to the server, so not on the UI thread
+            question = self.client.waiting_question()
+            if question:
+                self.post(lambda: self._show_waiting(question))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_waiting(self, question: dict) -> None:
+        if self.win is None or self.pending is not None or self.entry.get().strip():
+            if question["kind"] == "pending":
+                self.client.offers.append(question)   # busy: keep it for next time
+            return
+        if question["kind"] == "retype":
+            self.entry.insert(0, question["text"])
+            self.status.config(text=question["message"], fg=ERROR)
+        else:
+            self._show_outcome(question)
+
+    def show_list(self, text: str) -> None:
+        """Today's tasks. Stays until Esc, or until you type and send something."""
+        self.show()
+        if self.pending is None:
+            self._cancel_autohide()
+            self.status.config(text=text, fg=FG)
 
     def show(self) -> None:
         if self.win is not None:

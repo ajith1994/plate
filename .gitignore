@@ -25,6 +25,9 @@ plate-linkedin.*
 # Tailnet launcher page — personal, not part of Plate.
 tailnet-home/
 
+# The tray app's local copy of your tasks.
+client/data/
+
 # Logs
 *.log
 logs/

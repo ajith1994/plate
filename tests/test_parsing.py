@@ -84,6 +84,19 @@ def test_relative_time_counts_real_hours_when_clocks_change():
     assert p["due_at"] == "2026-03-29T03:30:00+02:00"
 
 
+def test_sentence_typed_earlier_is_read_as_of_then(monkeypatch):
+    brain, seen = Brain(CFG), []
+
+    def model(messages):
+        seen.extend(messages)
+        return json.dumps({"intent": "create_reminder", "title": "Call Alex", "due_at": None})
+    monkeypatch.setattr(brain, "_chat_llamacpp", model)
+    p = brain.parse("call Alex in 2 hours", now=NOW)
+    assert p["due_at"].startswith("2026-12-23T23:40")
+    assert "2026-12-23 21:40" in seen[0]["content"]           # the clock it is shown
+    assert any("2026-12-24T09:00" in m["content"] for m in seen[1:])   # and the examples
+
+
 def test_past_and_unreadable_times():
     def roll(due, text):
         return roll_past_due({"due_at": due}, text, TZ, NOW)["due_at"]
@@ -109,7 +122,7 @@ def test_parse_turns_failures_into_brain_errors(monkeypatch):
 
 
 def test_api_reports_missing_model_and_keeps_tasks_working(client):  # noqa: F811
-    def down(text, user_id=None): raise BrainError("The language model isn't answering")
+    def down(text, user_id=None, now=None): raise BrainError("The language model isn't answering")
     api.brain.parse = down
     r = client.post("/api/requests", json={"text": "call Sara"}, headers=JACOB)
     assert r.status_code == 503 and "isn't answering" in r.json()["detail"]
@@ -153,11 +166,13 @@ def test_startup_waits_for_model_and_tells_admins_once(monkeypatch, caplog):
 def test_log_keeps_actions_and_errors_but_not_polling():
     keep = main._SkipPolling().filter
 
-    def line(method, status):
+    def line(method, status, path="/api/tasks"):
         return logging.LogRecord("uvicorn.access", 20, "", 0, "%s %s %s %s %s",
-                                 ("127.0.0.1", method, "/api/tasks", "1.1", status), None)
+                                 ("127.0.0.1", method, path, "1.1", status), None)
     assert not keep(line("GET", 200))
+    assert not keep(line("POST", 200, "/api/sync"))
     assert keep(line("GET", 500)) and keep(line("POST", 200))
+    assert keep(line("POST", 500, "/api/sync"))
 
 
 # ---------------- complete / snooze by voice ----------------
